@@ -1,0 +1,261 @@
+# Study Engine — Esquemas y Contratos de Datos (Congelados)
+
+Reglas generales para todos los esquemas:
+- Todas las claves están en `snake_case` e **inglés**.
+- Los textos destinados al estudiante (`title`, `description`, `notes`, `next_step`) van en **español**.
+- Todos los archivos incluyen `schema_version: 1` para permitir migraciones futuras sin romper tracks existentes.
+- Ningún JSON debe contener comentarios; solo JSON estricto UTF-8.
+
+---
+
+## 1. `track.yaml` (Configuración del repositorio)
+Creado en Fase 0 por `/init-engine`. Siempre inicia en `basic`.
+
+```yaml
+schema_version: 1
+technology: "Go"
+technology_slug: "go"
+focus: "Backend APIs y servicios CLI"
+target_version: "1.24"
+source_mode: "books"          # "books" | "official_only"
+adapter: "adapters/go.yaml"   # Opcional en Fases 0-2, activo en Fase 4
+initial_level: "basic"        # Inmutable: siempre arranca en basic
+created_at: "2026-11-22"
+languages:
+  student_facing: "es"
+  technical: "en"
+
+```
+
+---
+
+## 2. `.ai_kb/ingestion_log.json` (Control de hashes de libros)
+
+Creado y mantenido por `scripts/check_books_format.py` y `/ingest-books` (Fase 1). Evita reprocesar capítulos ya leídos.
+
+```json
+{
+  "schema_version": 1,
+  "last_ingestion_at": "2026-11-22T18:30:00Z",
+  "books": {
+    "learning-go": {
+      "title": "Learning Go",
+      "folder": "libros_raw/learning-go",
+      "edition_version_hint": "Go 1.21",
+      "chapters": {
+        "01-entorno.md": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "status": "processed",
+          "processed_at": "2026-11-22T18:30:00Z",
+          "extracted_concepts": ["go-toolchain", "modules-basics"]
+        }
+      }
+    }
+  }
+}
+
+```
+
+Valores válidos de `status`: `"pending"`, `"processed"`, `"modified"`, `"error"`.
+
+---
+
+## 3. `.ai_kb/syllabus.json` (Grafo canónico de conceptos)
+
+Cerebro estructurado de la IA (Fase 1 y fusión incremental en Fase 3). Un concepto existe **una sola vez** por `id`; si un segundo libro lo vuelve a cubrir, se agrega a `sources` y se amplían sus `depth_notes` sin duplicar el nodo.
+
+```json
+{
+  "schema_version": 1,
+  "technology_slug": "go",
+  "verified_target_version": "1.24",
+  "modules": [
+    {
+      "id": "mod-01-fundamentos",
+      "order": 1,
+      "title": "Fundamentos del lenguaje",
+      "level": "basic",
+      "concept_ids": ["go-toolchain", "variables-y-tipos", "slices-basico"]
+    }
+  ],
+  "concepts": {
+    "slices-basico": {
+      "id": "slices-basico",
+      "title": "Slices: longitud, capacidad y uso diario",
+      "module_id": "mod-01-fundamentos",
+      "level": "basic",
+      "order": 3,
+      "prerequisites": ["variables-y-tipos", "arrays-basico"],
+      "kb_file": ".ai_kb/conceptos/slices-basico.md",
+      "recommended_practice_types": ["isolated", "combined"],
+      "sources": [
+        {
+          "book": "learning-go",
+          "chapter": "03-composite-types.md",
+          "depth": "basic",
+          "section_hint": "Slices, len, cap y append"
+        }
+      ],
+      "context7_errata": [
+        {
+          "checked_at": "2026-11-22",
+          "target_version": "1.24",
+          "note": "Mencionar el paquete estándar 'slices' introducido en Go 1.21 para comparaciones y búsqueda."
+        }
+      ]
+    }
+  }
+}
+
+```
+
+Valores válidos de `level`: `"basic"`, `"intermediate"`, `"advanced"`.
+Valores válidos de `recommended_practice_types`: `"isolated"`, `"combined"`, `"algorithm"`, `"debug"`, `"local_project"`, `"github_project"`.
+
+---
+
+## 4. `state/progreso.json` (Estado del alumno y lista blanca)
+
+Fuente única de verdad para el tutor, el generador, el validador, `update_mastery.py`, `srs.py` y `render_card.py` (DNI).
+
+```json
+{
+  "schema_version": 1,
+  "current_level": "basic",
+  "active_concept": "slices-basico",
+  "unlocked_concepts": [
+    "go-toolchain",
+    "variables-y-tipos",
+    "arrays-basico"
+  ],
+  "streak": {
+    "current_days": 1,
+    "best_days": 1,
+    "last_study_date": "2026-11-22"
+  },
+  "concepts": {
+    "slices-basico": {
+      "status": "in_progress",
+      "theory_file": "vault/01-Bloques-Teoricos/03-slices-basico.md",
+      "written_quiz_passed": false,
+      "exercises_passed": 0,
+      "senior_review_passed": false,
+      "feynman_passed": false,
+      "max_hint_level_used": 0,
+      "mastery_score": 0,
+      "last_practiced": null,
+      "srs": {
+        "interval_days": 1,
+        "ease_factor": 2.5,
+        "repetitions": 0,
+        "next_review_date": null
+      }
+    }
+  },
+  "projects": [
+    {
+      "id": "proj-01-cli-tareas",
+      "type": "local_project",
+      "level": "basic",
+      "path": "practica/03-proyectos-locales/01-cli-tareas",
+      "status": "completed",
+      "completed_at": "2026-12-05"
+    }
+  ],
+  "daily_session": {
+    "date": "2026-11-22",
+    "concepts_practiced": [],
+    "concepts_mastered_today": [],
+    "exercises_completed_today": 0,
+    "summary_es": "",
+    "next_step_es": "Completar la primera lección y test escrito."
+  }
+}
+
+```
+
+### Reglas deterministas para `scripts/update_mastery.py`
+
+* **Dominio de un concepto (`status: "mastered"`):** Requiere `written_quiz_passed == true`, al menos 1 ejercicio en verde (`exercises_passed >= 1`) y `senior_review_passed == true`.
+* Si `max_hint_level_used == 0` o `1`: `mastery_score = 100`.
+* Si `max_hint_level_used == 2`: `mastery_score = 85`.
+* Si `max_hint_level_used == 3`: `mastery_score = 70` y `srs.interval_days = 1` (repaso forzado pronto).
+
+
+* **Ingreso a `unlocked_concepts`:** Ocurre automáticamente cuando un concepto pasa a `mastered` (siendo el único permiso para usarlo en futuros ejercicios combinados).
+* **Subida automática de nivel (`current_level`):**
+* `basic` a `intermediate`: al menos **85%** de los conceptos `basic` del `syllabus.json` en estado `mastered` + al menos **1 `local_project**` completado (y en Fase 3, prueba Feynman del bloque aprobada).
+* `intermediate` a `advanced`: al menos **85%** de los conceptos `intermediate` en estado `mastered` + al menos **1 `github_project**` completado.
+
+
+
+---
+
+## 5. `state/error_patterns.json` (Radar de anti-patrones — Fase 3)
+
+Alimentado por `senior-reviewer.md` y leído por `exercise-generator.md` y `render_card.py`.
+
+```json
+{
+  "schema_version": 1,
+  "patterns": [
+    {
+      "id": "err-ignored-error",
+      "category": "error-handling",
+      "description_es": "Ignorar el valor de error devuelto usando '_'",
+      "occurrences": 3,
+      "related_concepts": ["manejo-errores", "slices-basico"],
+      "first_seen": "2026-11-25",
+      "last_seen": "2026-12-01",
+      "status": "active"
+    }
+  ]
+}
+
+```
+
+Valores válidos de `status`: `"active"`, `"improving"`, `"resolved"`.
+
+---
+
+## 6. `adapters/<lang>.yaml` (Herramientas reales del ecosistema — Fase 4)
+
+Permite que `senior-reviewer.md` y `scripts/doctor.py` ejecuten pruebas y linters reales de cada lenguaje.
+
+```yaml
+schema_version: 1
+language: "Go"
+slug: "go"
+file_extension: ".go"
+version_cmd: "go version"
+test_cmd: "go test ./..."
+format_cmd: "gofmt -l ."
+lint_cmd: "go vet ./..."
+optional_lint_cmd: "golangci-lint run"
+context7_library: "golang/go"
+official_docs_url: "[https://go.dev/doc/](https://go.dev/doc/)"
+
+```
+
+---
+
+## 7. Frontmatter YAML de Obsidian (`vault/01-Bloques-Teoricos/*.md`)
+
+Toda lección generada por `/next-lesson` debe abrir con estas propiedades para aprovechar Obsidian Properties sin plugins comunitarios:
+
+```yaml
+concept_id: "slices-basico"
+title: "Slices: longitud, capacidad y uso diario"
+level: "basic"
+status: "in_progress"
+mastery: 0
+book_sources:
+  - "learning-go/03-composite-types.md"
+last_practiced: null
+tags:
+  - "bloque-teorico"
+  - "nivel/basic"
+
+```
+
+---
