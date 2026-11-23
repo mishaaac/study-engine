@@ -32,6 +32,7 @@ Respect the strict separation of repository directories at all times:
 - `adapters/` — **Language ecosystem adapters** (optional in Phases 0–2, active in Phase 4).
 - `scripts/` — **Single-purpose Python standard-library helpers.**
 
-## 5. Active Phase 0 Skills
+## 5. Active Skills & Subagents (Phases 0–1)
 - `/init-engine` — Configure `track.yaml` for a target technology (always starting at `basic`) and explain the `libros_raw/` chapter naming convention.
 - `/doctor` — Run `scripts/doctor.py` and verify Antigravity CLI, Context7 MCP, Sandbox readiness, workspace security guard, and the target language runtime.
+- `/ingest-books` — Validate `libros_raw/` via `scripts/check_books_format.py`, delegate each new or modified chapter one by one to the `chapter-extractor` subagent (`.agents/agents/chapter-extractor.md`), verify version errata via Context7 MCP against `track.yaml`, and generate `.ai_kb/syllabus.json`, `.ai_kb/conceptos/*.md`, and `.ai_kb/ingestion_log.json`.
