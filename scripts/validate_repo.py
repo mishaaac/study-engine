@@ -22,6 +22,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,12 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from check_books_format import CHAPTER_FILE_RE, _validate_chapter_content  # noqa: E402
 from doctor import (  # noqa: E402
+    REQUIRED_BASE_MASCOTS,
+    REQUIRED_GENERIC_MASCOTS,
+    REQUIRED_GO_MASCOTS,
+    REQUIRED_PYTHON_MASCOTS,
     VALID_SOURCE_MODES,
+    audit_mascot_svg_file,
     check_gitignore,
     check_workspace_guard,
     parse_simple_yaml,
@@ -40,6 +46,7 @@ from doctor import (  # noqa: E402
 )
 from error_patterns import PatternError, load_error_patterns  # noqa: E402
 from official_sources import OfficialSourcesError, load_official_sources  # noqa: E402
+from rewards import RewardsError, build_initial_rewards, load_rewards  # noqa: E402
 from update_mastery import StateError, build_initial_progress, load_progress  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -126,10 +133,17 @@ def validate_state_schemas(repo_root: Path) -> ValidationCheck:
             "state_schemas", "FAIL", f"state/error_patterns.json: {exc.message_es}"
         )
 
+    try:
+        load_rewards(repo_root / "state" / "rewards.json", allow_missing=False)
+    except RewardsError as exc:
+        return ValidationCheck(
+            "state_schemas", "FAIL", f"state/rewards.json: {exc.message_es}"
+        )
+
     return ValidationCheck(
         "state_schemas",
         "OK",
-        "state/progreso.json y state/error_patterns.json cumplen schema_version: 1.",
+        "state/progreso.json, state/error_patterns.json y state/rewards.json cumplen schema_version: 1.",
     )
 
 
@@ -402,6 +416,66 @@ def validate_security_guard(repo_root: Path) -> ValidationCheck:
     )
 
 
+def validate_infographic_assets(repo_root: Path) -> ValidationCheck:
+    inf_dir = repo_root / "infografias"
+    errors: list[str] = []
+
+    if not inf_dir.is_dir():
+        return ValidationCheck("infographic_assets", "FAIL", "Falta la carpeta infografias/.")
+    if not (inf_dir / ".gitkeep").is_file():
+        errors.append("Falta infografias/.gitkeep.")
+
+    css_path = inf_dir / "assets" / "theme.css"
+    if not css_path.is_file():
+        errors.append("Falta infografias/assets/theme.css.")
+    else:
+        css_text = css_path.read_text(encoding="utf-8", errors="ignore")
+        for required_token in ("#1e1e2e", "#313244", "#fab387", "layout-compact", "@media print"):
+            if required_token not in css_text:
+                errors.append(f"infografias/assets/theme.css no contiene '{required_token}'.")
+
+    mascots_root = inf_dir / "assets" / "mascots"
+    bundled_packs: dict[str, tuple[str, ...]] = {
+        "go": REQUIRED_GO_MASCOTS,
+        "python": REQUIRED_PYTHON_MASCOTS,
+        "generic": REQUIRED_GENERIC_MASCOTS,
+    }
+    for pack, expected_files in bundled_packs.items():
+        pdir = mascots_root / pack
+        for fname in expected_files:
+            if not (pdir / fname).is_file():
+                errors.append(f"Falta SVG requerido: infografias/assets/mascots/{pack}/{fname}.")
+
+    # Audit EVERY mascot pack directory (bundled + any custom student-installed pack)
+    svg_count = 0
+    extra_packs: list[str] = []
+    if mascots_root.is_dir():
+        for pdir in sorted(p for p in mascots_root.iterdir() if p.is_dir()):
+            pack = pdir.name
+            if pack not in bundled_packs:
+                extra_packs.append(pack)
+                missing_base = [f for f in REQUIRED_BASE_MASCOTS if not (pdir / f).is_file()]
+                if missing_base:
+                    errors.append(
+                        f"Pack extra infografias/assets/mascots/{pack}/ sin poses base: {', '.join(missing_base)}."
+                    )
+            for fpath in sorted(pdir.glob("*.svg")):
+                svg_errs = audit_mascot_svg_file(fpath)
+                for err in svg_errs:
+                    errors.append(f"infografias/assets/mascots/{pack}/{err}")
+                svg_count += 1
+
+    if errors:
+        return ValidationCheck("infographic_assets", "FAIL", " | ".join(errors))
+
+    extra_note = f" + extras ({', '.join(extra_packs)})" if extra_packs else ""
+    return ValidationCheck(
+        "infographic_assets",
+        "OK",
+        f"infografias/assets/theme.css y {svg_count} SVGs vectoriales seguros (go + python + generic{extra_note}) verificados.",
+    )
+
+
 def validate_clean_template(repo_root: Path) -> ValidationCheck:
     issues: list[str] = []
 
@@ -420,6 +494,10 @@ def validate_clean_template(repo_root: Path) -> ValidationCheck:
     if patterns.get("patterns"):
         issues.append("state/error_patterns.json contiene patrones residuales.")
 
+    rewards = load_rewards(repo_root / "state" / "rewards.json", allow_missing=False)
+    if rewards != build_initial_rewards():
+        issues.append("state/rewards.json difiere de la plantilla inicial limpia.")
+
     for dname in CLEAN_TEMPLATE_DIRS:
         dpath = repo_root / dname
         if not dpath.is_dir():
@@ -429,13 +507,38 @@ def validate_clean_template(repo_root: Path) -> ValidationCheck:
         if children != [".gitkeep"]:
             issues.append(f"'{dname}/' debe contener únicamente '.gitkeep' (encontrado: {children}).")
 
+    inf_dir = repo_root / "infografias"
+    if not inf_dir.is_dir():
+        issues.append("Falta carpeta base 'infografias/'.")
+    else:
+        inf_children = sorted(p.name for p in inf_dir.iterdir())
+        if inf_children != [".gitkeep", "assets"]:
+            issues.append(
+                f"'infografias/' en plantilla limpia debe contener únicamente ['.gitkeep', 'assets'] "
+                f"(encontrado: {inf_children})."
+            )
+        residual_html = sorted(str(p.relative_to(repo_root)) for p in inf_dir.rglob("*.html"))
+        if residual_html:
+            issues.append(f"'infografias/' contiene HTMLs residuales: {residual_html}.")
+        mascots_root = inf_dir / "assets" / "mascots"
+        if mascots_root.is_dir():
+            mascot_packs = sorted(p.name for p in mascots_root.iterdir() if p.is_dir())
+            if mascot_packs != ["generic", "go", "python"]:
+                issues.append(
+                    f"'infografias/assets/mascots/' en plantilla limpia debe contener únicamente "
+                    f"['generic', 'go', 'python'] (encontrado: {mascot_packs})."
+                )
+
     if issues:
         return ValidationCheck("clean_template", "FAIL", " | ".join(issues))
 
     return ValidationCheck(
         "clean_template",
         "OK",
-        "Plantilla 100% limpia (track.yaml vacío, state/ inicial y libros_raw/.ai_kb/vault/practica solo con .gitkeep).",
+        (
+            "Plantilla 100% limpia (track.yaml vacío, state/ inicial, "
+            "libros_raw/.ai_kb/vault/practica solo con .gitkeep e infografias/ solo con .gitkeep y assets/)."
+        ),
     )
 
 
@@ -504,6 +607,7 @@ def run_validations(
         validate_adapters(repo_root),
         validate_official_sources_file(repo_root),
         validate_examples_and_templates(repo_root),
+        validate_infographic_assets(repo_root),
         validate_agents_and_plugin(repo_root),
         validate_security_guard(repo_root),
     ]

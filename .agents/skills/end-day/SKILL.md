@@ -48,13 +48,17 @@ python3 scripts/update_mastery.py close-day \
 ```
 Verify `ok == true`.
 
-### 4. Synchronize `vault/00-Dashboard.md`, `vault/00-Mapa-Ruta.canvas` & Render Terminal DNI Card
-1. Run:
+### 4. Synchronize Rewards, `vault/00-Dashboard.md`, `vault/00-Mapa-Ruta.canvas` & Render Terminal DNI Card
+1. Synchronize Labyrinth rewards deterministically so DNI and Dashboard match `state/rewards.json` 1:1:
+   ```bash
+   python3 scripts/rewards.py sync --json
+   ```
+2. Run:
    ```bash
    python3 scripts/render_card.py --sync-dashboard
    ```
    Capture the **exact** terminal DNI card printed to stdout.
-2. If `.ai_kb/syllabus.json` exists, regenerate the Obsidian visual roadmap:
+3. If `.ai_kb/syllabus.json` exists, regenerate the Obsidian visual roadmap:
    ```bash
    python3 scripts/build_canvas.py --json
    ```
@@ -62,5 +66,6 @@ Verify `ok == true`.
 ### 5. Present Closing Report to the Student (Spanish)
 1. Display the **exact** DNI card output verbatim inside a fenced `text` block (do not reformat, re-wrap, or alter any number or border).
 2. Add a concise, warm Spanish closing note with:
-   - Clickable `file://` link to `vault/00-Dashboard.md` (and `vault/00-Mapa-Ruta.canvas` when generated) using the repository's actual absolute path.
+   - Clickable `file://` link to `vault/00-Dashboard.md` (and `vault/00-Mapa-Ruta.canvas` and `infografias/index.html` when generated) using the repository's actual absolute path.
+   - Brief highlight if any Labyrinth cards, Boss Fights, Secret Rooms, or Level Dossiers are ready to claim via `/labyrinth`.
    - Quick reminder of the exact `next_step_es` for tomorrow.

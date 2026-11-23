@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" role="img" aria-label="Escena Python Event Loop y Tareas Asíncronas">
+  <title>Python Async Event Loop — Study Engine</title>
+  <rect x="6" y="6" width="308" height="188" rx="22" fill="#181825" stroke="#45475a" stroke-width="3"/>
+  <text x="160" y="25" text-anchor="middle" fill="#fab387" font-family="monospace" font-size="11.5" font-weight="700">asyncio.run() — EVENT LOOP COOPERATIVO</text>
+  <!-- Event Loop Ring -->
+  <circle cx="94" cy="108" r="46" fill="#313244" stroke="#89b4fa" stroke-width="4" stroke-dasharray="14 6"/>
+  <circle cx="94" cy="108" r="24" fill="#1e1e2e" stroke="#f9e2af" stroke-width="2.5"/>
+  <text x="94" y="105" text-anchor="middle" fill="#cdd6f4" font-family="monospace" font-size="10" font-weight="700">event</text>
+  <text x="94" y="118" text-anchor="middle" fill="#fab387" font-family="monospace" font-size="10" font-weight="700">loop</text>
+  <!-- Loop directional arrow -->
+  <polygon points="140,100 132,110 146,110" fill="#a6e3a1"/>
+  <!-- Async Task Cards -->
+  <rect x="172" y="42" width="126" height="36" rx="9" fill="#313244" stroke="#a6e3a1" stroke-width="2"/>
+  <text x="184" y="64" fill="#a6e3a1" font-family="monospace" font-size="11" font-weight="700">await task_1()</text>
+  <rect x="172" y="90" width="126" height="36" rx="9" fill="#313244" stroke="#fab387" stroke-width="2"/>
+  <text x="184" y="112" fill="#fab387" font-family="monospace" font-size="11" font-weight="700">await task_2()</text>
+  <rect x="172" y="138" width="126" height="36" rx="9" fill="#313244" stroke="#cba6f7" stroke-width="2"/>
+  <text x="184" y="160" fill="#cba6f7" font-family="monospace" font-size="11" font-weight="700">await task_3()</text>
+  <!-- Connectors -->
+  <line x1="138" y1="84" x2="170" y2="60" stroke="#a6e3a1" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="142" y1="108" x2="170" y2="108" stroke="#fab387" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="138" y1="132" x2="170" y2="156" stroke="#cba6f7" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

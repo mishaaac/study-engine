@@ -83,13 +83,18 @@ python3 scripts/update_mastery.py record-feynman \
 ```
 Verify `ok == true`.
 
-### 5. Synchronize Visual Map & Report Outcome (Spanish)
+### 5. Synchronize Visual Map, Rewards & Report Outcome (Spanish)
 1. If `.ai_kb/syllabus.json` exists, synchronize the Obsidian visual roadmap:
    ```bash
    python3 scripts/build_canvas.py --json
    ```
-2. Report concisely in **Spanish**:
+2. Synchronize Labyrinth rewards deterministically:
+   ```bash
+   python3 scripts/rewards.py sync --json
+   ```
+3. Report concisely in **Spanish**:
    - Resumen de fortalezas en su explicación y cualquier matiz afinado.
    - Conceptos actualizados con `feynman_passed: true` (`updated_concepts`).
-   - **Si `leveled_up == true`:** Celebrar explícitamente el ascenso automático de nivel (`previous_level` -> `current_level`) y mostrar el nuevo horizonte!
-   - Confirmación de que `vault/00-Mapa-Ruta.canvas` quedó actualizado y sugerencia de siguiente paso (`/next-lesson` o `/end-day`).
+   - **Si `leveled_up == true`:** Celebrar explícitamente el ascenso automático de nivel (`previous_level` -> `current_level`), anunciar que se desbloquearon el **Dossier Visual de Nivel** y la **Simulación de Entrevista Técnica** (5 preguntas de criterio real) en **`/labyrinth`**, y mostrar el nuevo horizonte!
+   - Si `rewards.py sync` reporta nuevos Boss Fights o Salas Secretas en `deltas`, mencionarlos brevemente.
+   - Confirmación de que `vault/00-Mapa-Ruta.canvas` quedó actualizado y sugerencia de siguiente paso (`/labyrinth`, `/next-lesson` o `/end-day`).

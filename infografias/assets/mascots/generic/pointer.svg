@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" role="img" aria-label="Mascota Study Engine Puntero">
+  <title>Mascota Puntero — Study Engine</title>
+  <rect x="8" y="8" width="204" height="204" rx="28" fill="#181825" stroke="#45475a" stroke-width="3"/>
+  <!-- Target Node Box -->
+  <rect x="128" y="34" width="68" height="54" rx="10" fill="#313244" stroke="#cba6f7" stroke-width="2.5"/>
+  <text x="162" y="57" text-anchor="middle" fill="#fab387" font-family="monospace" font-size="12" font-weight="700">ref</text>
+  <text x="162" y="76" text-anchor="middle" fill="#a6e3a1" font-family="monospace" font-size="12" font-weight="700">valor</text>
+  <!-- Pointer Arrow -->
+  <path d="M114 118 Q138 110 152 92" fill="none" stroke="#fab387" stroke-width="3.5" stroke-dasharray="5 4" stroke-linecap="round"/>
+  <polygon points="156,88 146,92 153,99" fill="#fab387"/>
+  <!-- Owl-bot -->
+  <rect x="36" y="72" width="90" height="106" rx="28" fill="#313244" stroke="#fab387" stroke-width="3"/>
+  <polygon points="44,82 36,58 62,72" fill="#cba6f7" stroke="#1e1e2e" stroke-width="2"/>
+  <polygon points="118,82 126,58 100,72" fill="#cba6f7" stroke="#1e1e2e" stroke-width="2"/>
+  <circle cx="64" cy="112" r="14" fill="#1e1e2e" stroke="#fab387" stroke-width="2.5"/>
+  <circle cx="98" cy="112" r="14" fill="#1e1e2e" stroke="#fab387" stroke-width="2.5"/>
+  <circle cx="68" cy="110" r="5.5" fill="#89b4fa"/>
+  <circle cx="102" cy="110" r="5.5" fill="#89b4fa"/>
+  <polygon points="81,126 74,136 88,136" fill="#fab387"/>
+  <rect x="54" y="148" width="54" height="18" rx="6" fill="#1e1e2e" stroke="#89b4fa" stroke-width="2"/>
+  <text x="81" y="161" text-anchor="middle" fill="#cdd6f4" font-family="monospace" font-size="10">ptr -&gt;</text>
+</svg>

@@ -57,7 +57,24 @@ core rules: **always interact with the student in Spanish** (professor tone) and
      - `languages: { student_facing: "es", technical: "en" }`
    - Write `track.yaml` and re-read it to verify valid YAML structure and exact schema keys.
 
-4. **Confirm setup and show exact next steps (in Spanish):**
+4. **Check or generate track mascot pack (`infografias/assets/mascots/<technology_slug>/`):**
+   - Inspect whether `infografias/assets/mascots/<technology_slug>/` already exists with its 4 base poses (`professor.svg`, `pointer.svg`, `warning.svg`, `celebrate.svg`):
+     - **If it already exists** (e.g., native bundled packs `go` or `python`, or an already-installed custom pack): inform the student warmly in Spanish that their native visual mascot pack is ready for **El Laberinto** (`/labyrinth`).
+     - **If it does NOT exist** (e.g., `rust`, `typescript`, `elixir`, `java`, etc.):
+       - Explain briefly in Spanish that Study Engine includes a fallback `generic/` mascot, and **offer to generate a custom Catppuccin Mocha Peach vector mascot pack** (4 base poses: `professor`, `pointer`, `warning`, `celebrate`, plus optional themed scenes) specifically for `<technology>`.
+       - If the student accepts:
+         1. Draft a compact UTF-8 JSON spec in `.ai_kb/tmp/mascot_<technology_slug>.json` containing `"poses"` (`professor`, `pointer`, `warning`, `celebrate`, plus optional scenes) with clean, lightweight Catppuccin Mocha Peach SVGs (`xmlns="http://www.w3.org/2000/svg"`, `viewBox="0 0 220 220"`, `role="img"`, `<title>`, palette `#181825`/`#313244`/`#fab387`/`#a6e3a1`/`#f38ba8`/`#cba6f7`, zero `<script>`, zero `on*`, zero `<foreignObject>`).
+         2. Install deterministically via:
+            ```bash
+            python3 scripts/render_infographic.py install-mascot \
+              --slug "<technology_slug>" \
+              --input .ai_kb/tmp/mascot_<technology_slug>.json \
+              --json
+            ```
+            Verify `ok == true` (never bypass `install-mascot` and never overwrite `generic`).
+       - If the student declines: confirm that `infografias/assets/mascots/generic/` will be used automatically and remind them they can create or regenerate a custom mascot anytime via **`/labyrinth`**.
+
+5. **Confirm setup and show exact next steps (in Spanish):**
    - Summarize the configured track in Spanish in a warm professor tone,
      confirming `initial_level: "basic"` and (when linked) the active adapter's
      real commands (`test_cmd`, `format_cmd`, `lint_cmd`).

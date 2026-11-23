@@ -383,6 +383,7 @@ def cmd_review(
         )
 
     prev_srs = dict(entry.get("srs", {})) if isinstance(entry.get("srs"), dict) else {}
+    prev_score = int(entry.get("mastery_score", 0) or 0)
     new_srs = apply_sm2_review(
         prev_srs,
         quality=eff_quality,
@@ -394,6 +395,18 @@ def cmd_review(
     if hint_level is not None:
         entry["max_hint_level_used"] = max(int(entry.get("max_hint_level_used", 0) or 0), hint_level)
 
+    mastery_recovered = False
+    if entry.get("status") == "mastered":
+        if eff_force or (hint_level is not None and hint_level >= 3):
+            entry["mastery_score"] = 70
+        elif hint_level == 2:
+            entry["mastery_score"] = min(prev_score, 85) if prev_score > 85 else prev_score
+        elif eff_quality >= 4 and (hint_level is None or hint_level <= 1):
+            recovered_target = 100 if eff_quality == 5 else 95
+            if prev_score < recovered_target:
+                entry["mastery_score"] = recovered_target
+                mastery_recovered = True
+
     _atomic_write_json(progress_path, progress)
 
     return {
@@ -404,6 +417,9 @@ def cmd_review(
         "date": today.isoformat(),
         "quality": eff_quality,
         "forced_interval_one": eff_force,
+        "previous_mastery_score": prev_score,
+        "mastery_score": int(entry.get("mastery_score", 0) or 0),
+        "mastery_recovered": mastery_recovered,
         "previous_srs": prev_srs,
         "srs": new_srs,
     }
@@ -487,20 +503,29 @@ def build_session_hook_output(
         lines = [
             f"Study Engine SRS — Calentamiento de repasos vencidos ({len(due)} pendiente(s) al {today.isoformat()}):"
         ]
+        has_draft_locked = any(item["mastery_score"] < 90 for item in due)
         for item in top_items:
             overdue = item["overdue_days"]
             overdue_txt = "vence hoy" if overdue == 0 else f"atrasado {overdue} día(s)"
+            draft_note = " [carta en borrador: recupera ≥90% con SRS]" if item["mastery_score"] < 90 else ""
             lines.append(
                 f"- {item['concept_id']} ({item['title']}): {overdue_txt}, "
-                f"mastery={item['mastery_score']}%, intervalo={item['interval_days']}d"
+                f"mastery={item['mastery_score']}%, intervalo={item['interval_days']}d{draft_note}"
             )
         if len(due) > len(top_items):
             lines.append(f"- ... y {len(due) - len(top_items)} repaso(s) adicional(es).")
+        extra_labyrinth = (
+            " Si aprueba un repaso independiente con quality >= 4 sobre un concepto < 90%, "
+            "recuperará su mastery_score a 95/100 y podrá desbloquear su carta coleccionable en /labyrinth."
+            if has_draft_locked
+            else ""
+        )
         lines.append(
             "Instrucción para el tutor: al responder al alumno en español, menciona brevemente estos "
             "repasos vencidos y ofrece un calentamiento rápido de 2 minutos (1-2 preguntas conceptuales "
             "o /debug-kata) antes de seguir con el tema nuevo; si el alumno acepta, registra el resultado "
-            "con 'python3 scripts/srs.py review --concept <id> --quality <0..5> --json'. "
+            "con 'python3 scripts/srs.py review --concept <id> --quality <0..5> --json'."
+            f"{extra_labyrinth} "
             "No bloquees al alumno si prefiere continuar directo con su comando."
         )
 

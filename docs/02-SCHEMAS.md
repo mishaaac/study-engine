@@ -180,6 +180,7 @@ Fuente única de verdad para el tutor, el generador, el validador, `update_maste
 * Si `max_hint_level_used == 0` o `1`: `mastery_score = 100`.
 * Si `max_hint_level_used == 2`: `mastery_score = 85`.
 * Si `max_hint_level_used == 3`: `mastery_score = 70` y `srs.interval_days = 1` (repaso forzado pronto).
+* **Recuperación independiente vía SRS (Fase 5):** si un concepto en estado `mastered` con `mastery_score < 90` aprueba un repaso SRS independiente (`scripts/srs.py review --quality 4|5`, sin pista nivel 2/3 ni `--force-interval-1`, o un repaso práctico sin pistas en `update_mastery.py record-review`), su `mastery_score` se recupera a **`95`** (`quality == 4`) o **`100`** (`quality == 5`) y se preserva en recálculos posteriores mientras `srs.repetitions >= 1` (sin añadir campos extra al esquema congelado de `state/progreso.json`).
 
 
 * **Ingreso a `unlocked_concepts`:** Ocurre automáticamente cuando un concepto pasa a `mastered` (siendo el único permiso para usarlo en futuros ejercicios combinados).
@@ -257,5 +258,101 @@ tags:
   - "nivel/basic"
 
 ```
+
+---
+
+## 8. `state/rewards.json` (Sistema de Recompensas — El Laberinto, Fase 5)
+
+Evaluado y persistido exclusivamente por `scripts/rewards.py` y actualizado en compilaciones HTML por `scripts/render_infographic.py`. En plantilla limpia todas las colecciones inician vacías (`{}`) y `updated_at: null`.
+
+```json
+{
+  "schema_version": 1,
+  "updated_at": "2026-11-24",
+  "cards": {
+    "slices-y-maps-go": {
+      "concept_id": "slices-y-maps-go",
+      "title_es": "Slices, maps y paquete estándar slices/maps",
+      "module_id": "mod-02-funciones-y-colecciones-go",
+      "level": "basic",
+      "status": "compiled",
+      "mastery_score": 100,
+      "unlocked_at": "2026-11-23",
+      "compiled_at": "2026-11-23",
+      "html_path": "infografias/conceptos/slices-y-maps-go.html",
+      "mascot_pose": "pointer",
+      "layout_mode": "bento"
+    }
+  },
+  "boss_fights": {
+    "mod-01-fundamentos-go": {
+      "module_id": "mod-01-fundamentos-go",
+      "title_es": "Fundamentos y tipos en Go",
+      "level": "basic",
+      "status": "cheat_sheet_compiled",
+      "unlocked_at": "2026-11-24",
+      "challenge_type": "debug_kata",
+      "challenge_path": "practica/01-ejercicios/04-boss-mod-01-fundamentos-go",
+      "defeated_at": "2026-11-24",
+      "cheat_sheet_path": "infografias/cheatsheets/mod-01-fundamentos-go.html",
+      "cheat_sheet_compiled_at": "2026-11-24"
+    }
+  },
+  "secret_rooms": {
+    "go-bajo-el-capo-memoria": {
+      "quest_id": "go-bajo-el-capo-memoria",
+      "title_es": "Bajo el Capó: Cabecera de Slices, Backing Array y Escape Analysis",
+      "technology_slug": "go",
+      "required_concepts": ["slices-y-maps-go", "structs-y-metodos-go"],
+      "status": "deep_dive_compiled",
+      "unlocked_at": "2026-11-24",
+      "deep_dive_path": "infografias/deep-dives/go-bajo-el-capo-memoria.html",
+      "deep_dive_compiled_at": "2026-11-24",
+      "side_quest_status": "available",
+      "side_quest_path": null,
+      "side_quest_completed_at": null
+    }
+  },
+  "level_dossiers": {
+    "basic": {
+      "level": "basic",
+      "title_es": "Dossier Visual — Nivel Básico",
+      "status": "compiled",
+      "unlocked_at": "2026-11-24",
+      "compiled_at": "2026-11-24",
+      "html_path": "infografias/dossiers/nivel-basic.html",
+      "snapshot": {
+        "mastered_concepts": 6,
+        "total_concepts": 6,
+        "streak_best_days": 3,
+        "projects_completed": 1,
+        "resolved_error_patterns": 1,
+        "cards_compiled": 6
+      }
+    }
+  },
+  "interviews": {
+    "basic": {
+      "level": "basic",
+      "status": "completed",
+      "unlocked_at": "2026-11-24",
+      "attempts": 1,
+      "best_score": 5,
+      "max_score": 5,
+      "passed": true,
+      "last_attempt_at": "2026-11-24",
+      "topics_evaluated": ["variables-tipos-y-constantes", "slices-y-maps-go"],
+      "summary_es": "Criterio sólido en tipos, slices y manejo explícito de errores."
+    }
+  }
+}
+```
+
+Valores válidos de estado:
+- `cards[id].status`: `"draft_locked"` (`mastery_score < 90`) | `"unlocked"` (`>= 90`) | `"compiled"`
+- `boss_fights[id].status`: `"available"` | `"defeated"` | `"cheat_sheet_compiled"` (`challenge_type`: `"debug_kata"` | `"mini_service"`)
+- `secret_rooms[id].status`: `"unlocked"` | `"deep_dive_compiled"` | `"completed"` (`side_quest_status`: `"available"` | `"in_progress"` | `"completed"`)
+- `level_dossiers[level].status`: `"unlocked"` | `"compiled"`
+- `interviews[level].status`: `"available"` | `"completed"` (`passed == true` cuando `best_score >= 4` de `5`)
 
 ---

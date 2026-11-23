@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" role="img" aria-label="Mascota Study Engine Alerta">
+  <title>Mascota Alerta — Study Engine</title>
+  <rect x="8" y="8" width="204" height="204" rx="28" fill="#181825" stroke="#f38ba8" stroke-width="3"/>
+  <!-- Warning Sign -->
+  <polygon points="164,34 196,90 132,90" fill="#313244" stroke="#f38ba8" stroke-width="3.5" stroke-linejoin="round"/>
+  <line x1="164" y1="52" x2="164" y2="72" stroke="#f38ba8" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="164" cy="81" r="3" fill="#f38ba8"/>
+  <line x1="164" y1="90" x2="164" y2="178" stroke="#fab387" stroke-width="4" stroke-linecap="round"/>
+  <!-- Owl-bot -->
+  <rect x="38" y="72" width="92" height="106" rx="28" fill="#313244" stroke="#f38ba8" stroke-width="3"/>
+  <polygon points="46,82 38,58 64,72" fill="#fab387" stroke="#1e1e2e" stroke-width="2"/>
+  <polygon points="122,82 130,58 104,72" fill="#fab387" stroke="#1e1e2e" stroke-width="2"/>
+  <circle cx="66" cy="112" r="14" fill="#1e1e2e" stroke="#f9e2af" stroke-width="2.5"/>
+  <circle cx="102" cy="112" r="14" fill="#1e1e2e" stroke="#f9e2af" stroke-width="2.5"/>
+  <circle cx="66" cy="112" r="5" fill="#f38ba8"/>
+  <circle cx="102" cy="112" r="5" fill="#f38ba8"/>
+  <polygon points="84,126 77,136 91,136" fill="#fab387"/>
+  <line x1="130" y1="138" x2="160" y2="138" stroke="#fab387" stroke-width="8" stroke-linecap="round"/>
+</svg>

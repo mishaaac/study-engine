@@ -21,7 +21,7 @@ def _clone_minimal_workspace(dest: Path) -> None:
     """Copy workspace scaffold (without .git) to an isolated temporary directory."""
     for fname in ("AGENTS.md", ".gitignore", "track.yaml", "official_sources.yaml"):
         shutil.copy2(REPO_ROOT / fname, dest / fname)
-    for dname in (".agents", "adapters", "scripts", "state", "examples"):
+    for dname in (".agents", "adapters", "scripts", "state", "examples", "infografias"):
         shutil.copytree(REPO_ROOT / dname, dest / dname)
     for empty_dir in ("libros_raw", ".ai_kb", "vault", "practica"):
         (dest / empty_dir).mkdir(parents=True, exist_ok=True)
@@ -66,6 +66,10 @@ class TestGuardWorkspace(unittest.TestCase):
             "allow",
         )
         self.assertEqual(
+            self._eval("write_file", {"Path": "infografias/index.html"})["decision"],
+            "allow",
+        )
+        self.assertEqual(
             self._eval("write_file", {"Path": "practica_notas.md"})["decision"],
             "allow",
         )
@@ -106,6 +110,7 @@ class TestDoctorPhase4(unittest.TestCase):
         self.assertEqual(doctor.check_track_and_runtime(self.root).status, "INFO")
         self.assertEqual(doctor.check_adapter_toolchain(self.root).status, "OK")
         self.assertEqual(doctor.check_source_mode(self.root).status, "INFO")
+        self.assertEqual(doctor.check_visual_rewards_layer(self.root).status, "OK")
 
     def test_adapter_schema_validation_rejects_mutating_commands(self) -> None:
         bad = {

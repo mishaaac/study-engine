@@ -24,6 +24,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from official_sources import OfficialSourcesError, load_official_sources  # noqa: E402
+from rewards import RewardsError, load_rewards  # noqa: E402
 
 REQUIRED_ADAPTER_KEYS: tuple[str, ...] = (
     "schema_version",
@@ -87,7 +89,35 @@ REQUIRED_DIRS: tuple[str, ...] = (
     "practica",
     "adapters",
     "scripts",
+    "infografias",
 )
+
+REQUIRED_BASE_MASCOTS: tuple[str, ...] = (
+    "professor.svg",
+    "pointer.svg",
+    "warning.svg",
+    "celebrate.svg",
+)
+
+REQUIRED_GO_MASCOTS: tuple[str, ...] = (
+    "professor.svg",
+    "pointer.svg",
+    "warning.svg",
+    "celebrate.svg",
+    "concurrency.svg",
+    "channels.svg",
+)
+
+REQUIRED_PYTHON_MASCOTS: tuple[str, ...] = (
+    "professor.svg",
+    "pointer.svg",
+    "warning.svg",
+    "celebrate.svg",
+    "async.svg",
+    "dataflow.svg",
+)
+
+REQUIRED_GENERIC_MASCOTS: tuple[str, ...] = REQUIRED_BASE_MASCOTS
 
 REQUIRED_GITIGNORE_PATTERNS: tuple[str, ...] = (
     "libros_raw/*",
@@ -995,6 +1025,110 @@ def check_source_mode(repo_root: Path) -> CheckResult:
     )
 
 
+def audit_mascot_svg_file(svg_path: Path) -> list[str]:
+    """Validate that a mascot SVG file is well-formed XML <svg> with zero active script/event vectors."""
+    errors: list[str] = []
+    try:
+        raw = svg_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{svg_path.name}: error de lectura ({exc})"]
+    if "<!DOCTYPE" in raw.upper() or "<!ENTITY" in raw.upper():
+        return [f"{svg_path.name}: contiene DOCTYPE/ENTITY no permitido"]
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        return [f"{svg_path.name}: XML/SVG inválido ({exc})"]
+
+    if root.tag.rsplit("}", 1)[-1].lower() != "svg":
+        errors.append(f"{svg_path.name}: raíz no es <svg>")
+    if not root.attrib.get("viewBox"):
+        errors.append(f"{svg_path.name}: falta atributo viewBox")
+
+    for elem in root.iter():
+        tag_l = elem.tag.rsplit("}", 1)[-1].lower()
+        if tag_l in ("script", "foreignobject", "image", "iframe", "object", "embed", "a", "style"):
+            errors.append(f"{svg_path.name}: etiqueta insegura <{tag_l}>")
+        for ak, av in elem.attrib.items():
+            local_a = ak.rsplit("}", 1)[-1].lower()
+            if local_a.startswith("on") or local_a in ("href", "style"):
+                errors.append(f"{svg_path.name}: atributo no permitido '{ak}'")
+            val_l = str(av).strip().lower()
+            if "javascript:" in val_l or "data:" in val_l:
+                errors.append(f"{svg_path.name}: valor inseguro en '{ak}'")
+    return errors
+
+
+def check_visual_rewards_layer(repo_root: Path) -> CheckResult:
+    """Validate Phase 5 visual assets (Catppuccin theme.css + bundled/extra SVGs) and state/rewards.json."""
+    issues: list[str] = []
+
+    rewards_path = repo_root / "state" / "rewards.json"
+    try:
+        load_rewards(rewards_path, allow_missing=False)
+    except RewardsError as exc:
+        issues.append(f"state/rewards.json: {exc.message_es}")
+
+    css_path = repo_root / "infografias" / "assets" / "theme.css"
+    if not css_path.is_file():
+        issues.append("falta infografias/assets/theme.css")
+    else:
+        css_text = css_path.read_text(encoding="utf-8", errors="ignore")
+        if "#fab387" not in css_text or "@media print" not in css_text:
+            issues.append("infografias/assets/theme.css incompleto (falta paleta Peach o @media print)")
+
+    mascots_root = repo_root / "infografias" / "assets" / "mascots"
+    bundled_packs: dict[str, tuple[str, ...]] = {
+        "go": REQUIRED_GO_MASCOTS,
+        "python": REQUIRED_PYTHON_MASCOTS,
+        "generic": REQUIRED_GENERIC_MASCOTS,
+    }
+    for pack_name, expected_files in bundled_packs.items():
+        pdir = mascots_root / pack_name
+        missing = [f for f in expected_files if not (pdir / f).is_file()]
+        if missing:
+            issues.append(f"faltan SVGs en mascots/{pack_name}/: {', '.join(missing)}")
+
+    # Audit EVERY mascot pack directory (bundled + any custom student-installed pack)
+    extra_packs: list[str] = []
+    total_svgs = 0
+    if mascots_root.is_dir():
+        for pdir in sorted(p for p in mascots_root.iterdir() if p.is_dir()):
+            pack_name = pdir.name
+            if pack_name not in bundled_packs:
+                extra_packs.append(pack_name)
+                missing_base = [f for f in REQUIRED_BASE_MASCOTS if not (pdir / f).is_file()]
+                if missing_base:
+                    issues.append(
+                        f"pack personalizado mascots/{pack_name}/ sin poses base: {', '.join(missing_base)}"
+                    )
+            for svg_file in sorted(pdir.glob("*.svg")):
+                total_svgs += 1
+                svg_errs = audit_mascot_svg_file(svg_file)
+                for err in svg_errs:
+                    issues.append(f"mascots/{pack_name}/{err}")
+
+    if issues:
+        return CheckResult(
+            id="visual_rewards_layer",
+            name="Capa visual e infografías (El Laberinto)",
+            status="FAIL",
+            detail="; ".join(issues),
+            hint="Restaura infografias/assets/ (theme.css + mascots/) y ejecuta 'python3 scripts/rewards.py init --if-missing'.",
+        )
+
+    extra_note = f" + {len(extra_packs)} pack(s) extra ({', '.join(extra_packs)})" if extra_packs else ""
+    return CheckResult(
+        id="visual_rewards_layer",
+        name="Capa visual e infografías (El Laberinto)",
+        status="OK",
+        detail=(
+            "state/rewards.json (schema_version: 1), theme.css (Catppuccin Mocha Peach) y "
+            f"{len(REQUIRED_GO_MASCOTS)} SVGs Go + {len(REQUIRED_PYTHON_MASCOTS)} SVGs Python + "
+            f"{len(REQUIRED_GENERIC_MASCOTS)} SVGs genéricos{extra_note} ({total_svgs} SVGs auditados)."
+        ),
+    )
+
+
 def run_all_checks(repo_root: Path) -> list[CheckResult]:
     return [
         check_structure(repo_root),
@@ -1007,6 +1141,7 @@ def run_all_checks(repo_root: Path) -> list[CheckResult]:
         check_track_and_runtime(repo_root),
         check_adapter_toolchain(repo_root),
         check_source_mode(repo_root),
+        check_visual_rewards_layer(repo_root),
     ]
 
 

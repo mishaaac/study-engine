@@ -26,6 +26,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from doctor import parse_simple_yaml  # noqa: E402
 from error_patterns import load_error_patterns, summarize_error_patterns  # noqa: E402
+from rewards import build_initial_rewards, load_rewards, summarize_rewards  # noqa: E402
 from srs import get_due_reviews, get_upcoming_reviews  # noqa: E402
 from update_mastery import (  # noqa: E402
     SCHEMA_VERSION,
@@ -135,6 +136,15 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
             "patterns": [],
         }
 
+    # Labyrinth rewards snapshot (Phase 5, graceful fallback if missing)
+    try:
+        rewards_raw = load_rewards(repo_root / "state" / "rewards.json", allow_missing=True)
+        rewards_summary = summarize_rewards(rewards_raw, syllabus, technology_slug)
+    except Exception:  # noqa: BLE001 — graceful fallback in card renderer
+        rewards_raw = build_initial_rewards()
+        rewards_summary = summarize_rewards(rewards_raw, syllabus, technology_slug)
+    album_exists = (repo_root / "infografias" / "index.html").is_file()
+
     # Next level-up gate summary (includes Option A Feynman gate)
     if current_level == "basic":
         b = level_info["levels"]["basic"]
@@ -227,6 +237,11 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
             "upcoming_7d_count": len(upcoming_reviews),
         },
         "error_patterns": err_patterns_summary,
+        "labyrinth": {
+            "summary": rewards_summary,
+            "album_exists": album_exists,
+            "rewards": rewards_raw,
+        },
         "next_level_gate_es": gate_text,
         "daily_session": {
             "date": ds.get("date"),
@@ -397,6 +412,26 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
             )
         )
 
+    lab_info = snapshot.get("labyrinth", {})
+    lab_s = lab_info.get("summary") or summarize_rewards(build_initial_rewards())
+    cards_line = (
+        f"{lab_s['cards_compiled']}/{lab_s['cards_total_syllabus']} compiladas "
+        f"({lab_s['cards_pending_compile']} listas | {lab_s['cards_draft_locked']} borrador)"
+    )
+    rooms_line = (
+        f"Jefes {lab_s['boss_defeated']} ({lab_s['cheatsheets_compiled']} CS) | "
+        f"Secretas {lab_s['secret_rooms_unlocked']}/{lab_s['secret_rooms_total']} | "
+        f"Dossiers {lab_s['dossiers_compiled']}"
+    )
+    lines.extend(
+        [
+            sep,
+            _box_line("EL LABERINTO (RECOMPENSAS)", inner),
+            *_box_wrapped("Cartas     : ", cards_line, inner),
+            *_box_wrapped("Salas      : ", rooms_line, inner),
+        ]
+    )
+
     ds = snapshot["daily_session"]
     lines.extend(
         [
@@ -442,6 +477,10 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         {"counts": {"active": 0, "improving": 0, "resolved": 0, "total": 0}, "patterns": []},
     )
     ep_counts = ep_info["counts"]
+    lab_info = snapshot.get("labyrinth", {})
+    lab_s = lab_info.get("summary") or summarize_rewards(build_initial_rewards())
+    lab_rewards = lab_info.get("rewards") or build_initial_rewards()
+    album_status_note = "compilado" if lab_info.get("album_exists") else "genera con `/labyrinth`"
 
     last_study_yaml = f'"{streak["last_study_date"]}"' if streak["last_study_date"] else "null"
 
@@ -456,6 +495,10 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         f"total_concepts: {snapshot['total_concepts']}",
         f"srs_due_count: {srs_info['due_count']}",
         f"active_error_patterns: {ep_counts['active']}",
+        f"cards_unlocked: {lab_s['cards_unlocked_total']}",
+        f"cards_compiled: {lab_s['cards_compiled']}",
+        f"boss_fights_defeated: {lab_s['boss_defeated']}",
+        f"secret_rooms_unlocked: {lab_s['secret_rooms_unlocked']}",
         f"last_study_date: {last_study_yaml}",
         f'updated_at: "{snapshot["updated_at"]}"',
         "tags:",
@@ -472,8 +515,10 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         f"> - **Conceptos desbloqueados:** {snapshot['unlocked_count']} / {snapshot['total_concepts']}",
         f"> - **Repasos SRS vencidos hoy:** {srs_info['due_count']} (próximos 7 días: {srs_info['upcoming_7d_count']})",
         f"> - **Radar de anti-patrones:** {ep_counts['active']} activos | {ep_counts['improving']} mejorando | {ep_counts['resolved']} resueltos",
+        f"> - **El Laberinto:** {lab_s['cards_compiled']}/{lab_s['cards_total_syllabus']} cartas ({lab_s['cards_draft_locked']} borrador) | Jefes: {lab_s['boss_defeated']} ({lab_s['cheatsheets_compiled']} CS) | Secretas: {lab_s['secret_rooms_unlocked']}/{lab_s['secret_rooms_total']} | Dossiers: {lab_s['dossiers_compiled']}",
         f"> - **Siguiente ascenso:** {snapshot['next_level_gate_es']}",
         "> - **Mapa visual:** [[00-Mapa-Ruta.canvas|Abrir Mapa de Ruta en Obsidian]]",
+        f"> - **Álbum del Laberinto:** [Abrir infografias/index.html](../infografias/index.html) ({album_status_note})",
         "",
         "## Progreso por nivel",
         "",
@@ -592,6 +637,35 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
                 f"| {link} | `{item['level']}` | {item['mastery_score']}% | "
                 f"{feyn_icon} | `{item['last_practiced'] or '—'}` |"
             )
+        out.append("")
+
+    out.extend(
+        [
+            "## El Laberinto (Recompensas e Infografías)",
+            "",
+            f"- **Álbum coleccionable:** [Abrir Álbum del Laberinto (`infografias/index.html`)](../infografias/index.html) ({album_status_note})",
+            f"- **Nivel 1 · Cartas:** {lab_s['cards_compiled']} compiladas · {lab_s['cards_pending_compile']} listas para compilar · {lab_s['cards_draft_locked']} borrador bloqueado (`< 90%`)",
+            f"- **Nivel 2 · Jefes de módulo:** {lab_s['boss_defeated']}/{lab_s['boss_total_modules']} derrotados · {lab_s['cheatsheets_compiled']} Cheat Sheets imprimibles",
+            f"- **Nivel 3 · Salas Secretas:** {lab_s['secret_rooms_unlocked']}/{lab_s['secret_rooms_total']} abiertas · {lab_s['deep_dives_compiled']} Deep Dives · {lab_s['side_quests_completed']} Side Quests",
+            f"- **Nivel 4 · Dossiers y Entrevistas:** {lab_s['dossiers_compiled']}/{lab_s['dossiers_unlocked']} Dossiers · {lab_s['interviews_passed']}/{lab_s['interviews_available']} Entrevistas aprobadas",
+            "",
+        ]
+    )
+    compiled_links: list[str] = []
+    for cid, c in sorted(lab_rewards.get("cards", {}).items()):
+        if c.get("status") == "compiled" and c.get("html_path"):
+            compiled_links.append(f"- Carta `{cid}`: [{c.get('title_es') or cid}](../{c['html_path']})")
+    for mid, b in sorted(lab_rewards.get("boss_fights", {}).items()):
+        if b.get("status") == "cheat_sheet_compiled" and b.get("cheat_sheet_path"):
+            compiled_links.append(f"- Cheat Sheet `{mid}`: [{b.get('title_es') or mid}](../{b['cheat_sheet_path']})")
+    for qid, r in sorted(lab_rewards.get("secret_rooms", {}).items()):
+        if r.get("deep_dive_path"):
+            compiled_links.append(f"- Deep Dive `{qid}`: [{r.get('title_es') or qid}](../{r['deep_dive_path']})")
+    for lvl, d in sorted(lab_rewards.get("level_dossiers", {}).items()):
+        if d.get("status") == "compiled" and d.get("html_path"):
+            compiled_links.append(f"- Dossier `{lvl}`: [{d.get('title_es') or lvl}](../{d['html_path']})")
+    if compiled_links:
+        out.extend(compiled_links)
         out.append("")
 
     out.extend(["## Proyectos completados", ""])

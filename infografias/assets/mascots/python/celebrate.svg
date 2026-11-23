@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" role="img" aria-label="Mascota Python Celebración">
+  <title>Python Celebración — Study Engine</title>
+  <rect x="8" y="8" width="204" height="204" rx="28" fill="#181825" stroke="#a6e3a1" stroke-width="3"/>
+  <!-- Stars & Confetti -->
+  <polygon points="44,42 47,50 55,50 49,55 51,63 44,58 37,63 39,55 33,50 41,50" fill="#fab387"/>
+  <polygon points="176,38 179,46 187,46 181,51 183,59 176,54 169,59 171,51 165,46 173,46" fill="#a6e3a1"/>
+  <circle cx="110" cy="30" r="5.5" fill="#cba6f7"/>
+  <circle cx="40" cy="100" r="4" fill="#f9e2af"/>
+  <circle cx="180" cy="96" r="4.5" fill="#fab387"/>
+  <!-- Joyful Coiled Python -->
+  <path d="M56 168 C56 140, 164 140, 164 166 C164 186, 62 188, 62 170" fill="none" stroke="#f9e2af" stroke-width="18" stroke-linecap="round"/>
+  <path d="M68 150 C68 124, 152 124, 152 148" fill="none" stroke="#89b4fa" stroke-width="18" stroke-linecap="round"/>
+  <ellipse cx="110" cy="96" rx="34" ry="26" fill="#89b4fa" stroke="#1e1e2e" stroke-width="3"/>
+  <!-- Happy Eyes -->
+  <path d="M88 94 Q97 84 106 94" fill="none" stroke="#1e1e2e" stroke-width="4" stroke-linecap="round"/>
+  <path d="M114 94 Q123 84 132 94" fill="none" stroke="#1e1e2e" stroke-width="4" stroke-linecap="round"/>
+  <!-- Big Happy Smile -->
+  <path d="M96 108 Q110 120 124 108" fill="none" stroke="#1e1e2e" stroke-width="3.2" stroke-linecap="round"/>
+  <!-- Trophy Star Emblem -->
+  <circle cx="110" cy="156" r="16" fill="#313244" stroke="#fab387" stroke-width="2.5"/>
+  <polygon points="110,145 113,152 120,152 114.5,156.5 116.5,164 110,159.5 103.5,164 105.5,156.5 100,152 107,152" fill="#a6e3a1"/>
+</svg>

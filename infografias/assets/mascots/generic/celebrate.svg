@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" role="img" aria-label="Mascota Study Engine Celebración">
+  <title>Mascota Celebración — Study Engine</title>
+  <rect x="8" y="8" width="204" height="204" rx="28" fill="#181825" stroke="#a6e3a1" stroke-width="3"/>
+  <!-- Confetti Stars -->
+  <polygon points="44,40 47,48 55,48 49,53 51,61 44,56 37,61 39,53 33,48 41,48" fill="#fab387"/>
+  <polygon points="176,40 179,48 187,48 181,53 183,61 176,56 169,61 171,53 165,48 173,48" fill="#a6e3a1"/>
+  <circle cx="110" cy="30" r="5.5" fill="#cba6f7"/>
+  <!-- Owl-bot -->
+  <rect x="54" y="64" width="112" height="114" rx="34" fill="#313244" stroke="#a6e3a1" stroke-width="3"/>
+  <polygon points="62,74 52,48 82,64" fill="#cba6f7" stroke="#1e1e2e" stroke-width="2.5"/>
+  <polygon points="158,74 168,48 138,64" fill="#cba6f7" stroke="#1e1e2e" stroke-width="2.5"/>
+  <!-- Happy Eyes -->
+  <path d="M74 108 Q86 94 98 108" fill="none" stroke="#a6e3a1" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M122 108 Q134 94 146 108" fill="none" stroke="#a6e3a1" stroke-width="4.5" stroke-linecap="round"/>
+  <polygon points="110,120 102,132 118,132" fill="#fab387"/>
+  <!-- Trophy Emblem -->
+  <circle cx="110" cy="154" r="17" fill="#1e1e2e" stroke="#fab387" stroke-width="2.5"/>
+  <polygon points="110,142 113.5,149.5 121,149.5 115,154.5 117.5,162 110,157.5 102.5,162 105,154.5 99,149.5 106.5,149.5" fill="#fab387"/>
+</svg>

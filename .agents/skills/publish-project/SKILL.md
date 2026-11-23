@@ -99,8 +99,9 @@ Using `write_file` strictly under **`vault/03-Portafolio/<slug>/`** (auto-create
    ```bash
    python3 scripts/error_patterns.py sync-review --input .ai_kb/tmp/publish_verdict.json --json
    ```
-3. Synchronize Dashboard and Obsidian visual roadmap:
+3. Synchronize Labyrinth rewards, Dashboard, and Obsidian visual roadmap:
    ```bash
+   python3 scripts/rewards.py sync --json
    python3 scripts/render_card.py --sync-dashboard
    python3 scripts/build_canvas.py --json
    ```
@@ -122,6 +123,6 @@ Present a crisp, celebratory summary in **Spanish**:
   cd ../<slug> && git init && git add . && git commit -m "feat: initial portfolio release"
   ```
 - Level progression update:
-  - If `leveled_up == true`: celebrate the automatic level upgrade (`previous_level` -> `current_level`)!
+  - If `leveled_up == true`: celebrate the automatic level upgrade (`previous_level` -> `current_level`) and highlight the newly unlocked **Dossier Visual** & **Simulación de Entrevista Técnica** in **`/labyrinth`**!
   - Else if `level_progress.feynman_required_for_levelup == true`: invite them to run **`/feynman`** to unlock the level upgrade!
   - Otherwise suggest `/end-day` to view the updated DNI card or `/next-lesson` to keep advancing.

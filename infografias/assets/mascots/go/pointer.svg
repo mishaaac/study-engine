@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" role="img" aria-label="Go Gopher Puntero y Memoria">
+  <title>Go Gopher Puntero — Study Engine</title>
+  <rect x="8" y="8" width="204" height="204" rx="28" fill="#181825" stroke="#45475a" stroke-width="3"/>
+  <!-- Memory Box -->
+  <rect x="122" y="34" width="76" height="58" rx="10" fill="#313244" stroke="#cba6f7" stroke-width="2.5"/>
+  <text x="160" y="55" text-anchor="middle" fill="#fab387" font-family="monospace" font-size="12" font-weight="700">0x1a4</text>
+  <line x1="132" y1="63" x2="188" y2="63" stroke="#45475a" stroke-width="1.5"/>
+  <text x="160" y="81" text-anchor="middle" fill="#a6e3a1" font-family="monospace" font-size="13" font-weight="700">*ptr = 42</text>
+  <!-- Arrow from Gopher to Memory Box -->
+  <path d="M108 118 Q132 114 146 96" fill="none" stroke="#fab387" stroke-width="3.5" stroke-dasharray="5 4" stroke-linecap="round"/>
+  <polygon points="150,91 140,95 147,102" fill="#fab387"/>
+  <!-- Ears -->
+  <circle cx="52" cy="78" r="13" fill="#74c7ec" stroke="#1e1e2e" stroke-width="3"/>
+  <circle cx="52" cy="78" r="5.5" fill="#fab387"/>
+  <circle cx="106" cy="78" r="13" fill="#74c7ec" stroke="#1e1e2e" stroke-width="3"/>
+  <circle cx="106" cy="78" r="5.5" fill="#fab387"/>
+  <!-- Body -->
+  <path d="M42 114 C42 70, 116 70, 116 114 L118 176 C118 190, 40 190, 40 176 Z" fill="#89dceb" stroke="#1e1e2e" stroke-width="3"/>
+  <!-- Eyes looking right toward memory box -->
+  <circle cx="66" cy="108" r="12" fill="#ffffff" stroke="#1e1e2e" stroke-width="2.5"/>
+  <circle cx="94" cy="108" r="12" fill="#ffffff" stroke="#1e1e2e" stroke-width="2.5"/>
+  <circle cx="71" cy="106" r="5" fill="#1e1e2e"/>
+  <circle cx="99" cy="106" r="5" fill="#1e1e2e"/>
+  <circle cx="73" cy="104" r="1.8" fill="#ffffff"/>
+  <circle cx="101" cy="104" r="1.8" fill="#ffffff"/>
+  <!-- Snout & Teeth -->
+  <ellipse cx="80" cy="124" rx="13" ry="7.5" fill="#f5e0dc"/>
+  <ellipse cx="80" cy="120" rx="6.5" ry="4" fill="#1e1e2e"/>
+  <rect x="74.5" y="128" width="5" height="8" rx="1.8" fill="#ffffff" stroke="#1e1e2e" stroke-width="1.4"/>
+  <rect x="80.5" y="128" width="5" height="8" rx="1.8" fill="#ffffff" stroke="#1e1e2e" stroke-width="1.4"/>
+  <!-- Pointing paw -->
+  <path d="M112 142 Q132 138 148 128" fill="none" stroke="#89dceb" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="151" cy="126" r="6" fill="#fab387" stroke="#1e1e2e" stroke-width="2"/>
+  <!-- Address badge on chest -->
+  <rect x="57" y="146" width="46" height="22" rx="6" fill="#313244" stroke="#fab387" stroke-width="2"/>
+  <text x="80" y="161" text-anchor="middle" fill="#fab387" font-family="monospace" font-size="11" font-weight="700">&amp;val</text>
+  <!-- Feet -->
+  <ellipse cx="62" cy="186" rx="12" ry="6.5" fill="#fab387" stroke="#1e1e2e" stroke-width="2.5"/>
+  <ellipse cx="98" cy="186" rx="12" ry="6.5" fill="#fab387" stroke="#1e1e2e" stroke-width="2.5"/>
+</svg>

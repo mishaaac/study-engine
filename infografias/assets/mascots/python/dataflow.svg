@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" role="img" aria-label="Escena Python Flujo de Datos e Iteradores">
+  <title>Python Dataflow e Iteradores — Study Engine</title>
+  <rect x="6" y="6" width="308" height="188" rx="22" fill="#181825" stroke="#45475a" stroke-width="3"/>
+  <text x="160" y="26" text-anchor="middle" fill="#a6e3a1" font-family="monospace" font-size="11.5" font-weight="700">PIPELINE PEREZOSO · iter() -&gt; filter -&gt; yield</text>
+  <!-- Pipeline Stage 1 -->
+  <rect x="20" y="68" width="76" height="62" rx="12" fill="#313244" stroke="#89b4fa" stroke-width="2.5"/>
+  <text x="58" y="95" text-anchor="middle" fill="#89b4fa" font-family="monospace" font-size="12" font-weight="700">iter()</text>
+  <text x="58" y="114" text-anchor="middle" fill="#a6adc8" font-family="monospace" font-size="10">fuente</text>
+  <!-- Arrow 1 -->
+  <line x1="98" y1="99" x2="118" y2="99" stroke="#fab387" stroke-width="3.5" stroke-linecap="round"/>
+  <polygon points="122,99 113,93 113,105" fill="#fab387"/>
+  <!-- Pipeline Stage 2 -->
+  <rect x="122" y="68" width="76" height="62" rx="12" fill="#313244" stroke="#fab387" stroke-width="2.5"/>
+  <text x="160" y="95" text-anchor="middle" fill="#fab387" font-family="monospace" font-size="12" font-weight="700">gen()</text>
+  <text x="160" y="114" text-anchor="middle" fill="#a6adc8" font-family="monospace" font-size="10">transforma</text>
+  <!-- Arrow 2 -->
+  <line x1="200" y1="99" x2="220" y2="99" stroke="#a6e3a1" stroke-width="3.5" stroke-linecap="round"/>
+  <polygon points="224,99 215,93 215,105" fill="#a6e3a1"/>
+  <!-- Pipeline Stage 3 -->
+  <rect x="224" y="68" width="76" height="62" rx="12" fill="#313244" stroke="#a6e3a1" stroke-width="2.5"/>
+  <text x="262" y="95" text-anchor="middle" fill="#a6e3a1" font-family="monospace" font-size="12" font-weight="700">yield</text>
+  <text x="262" y="114" text-anchor="middle" fill="#a6adc8" font-family="monospace" font-size="10">O(1) RAM</text>
+  <!-- Flowing Token Pills -->
+  <rect x="44" y="148" width="44" height="18" rx="9" fill="#89b4fa"/>
+  <rect x="138" y="148" width="44" height="18" rx="9" fill="#f9e2af"/>
+  <rect x="232" y="148" width="44" height="18" rx="9" fill="#a6e3a1"/>
+  <line x1="94" y1="157" x2="132" y2="157" stroke="#cba6f7" stroke-width="2.5" stroke-dasharray="4 4"/>
+  <line x1="188" y1="157" x2="226" y2="157" stroke="#cba6f7" stroke-width="2.5" stroke-dasharray="4 4"/>
+</svg>

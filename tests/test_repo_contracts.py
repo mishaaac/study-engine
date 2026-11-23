@@ -49,6 +49,32 @@ class TestRepositoryContracts(unittest.TestCase):
         self.assertIn("examples/demo-book", readme)
         self.assertIn("official_only", readme)
         self.assertIn("/publish-project", readme)
+        self.assertIn("/labyrinth", readme)
+
+    def test_phase5_assets_and_clean_rewards_template(self) -> None:
+        rewards_data = json.loads((REPO_ROOT / "state" / "rewards.json").read_text(encoding="utf-8"))
+        self.assertEqual(rewards_data["schema_version"], 1)
+        self.assertEqual(rewards_data["cards"], {})
+        self.assertEqual(rewards_data["boss_fights"], {})
+        self.assertEqual(rewards_data["secret_rooms"], {})
+        self.assertEqual(rewards_data["level_dossiers"], {})
+        self.assertEqual(rewards_data["interviews"], {})
+
+        go_svgs = sorted(p.name for p in (REPO_ROOT / "infografias" / "assets" / "mascots" / "go").glob("*.svg"))
+        py_svgs = sorted(p.name for p in (REPO_ROOT / "infografias" / "assets" / "mascots" / "python").glob("*.svg"))
+        gen_svgs = sorted(p.name for p in (REPO_ROOT / "infografias" / "assets" / "mascots" / "generic").glob("*.svg"))
+        self.assertEqual(
+            go_svgs,
+            ["celebrate.svg", "channels.svg", "concurrency.svg", "pointer.svg", "professor.svg", "warning.svg"],
+        )
+        self.assertEqual(
+            py_svgs,
+            ["async.svg", "celebrate.svg", "dataflow.svg", "pointer.svg", "professor.svg", "warning.svg"],
+        )
+        self.assertEqual(
+            gen_svgs,
+            ["celebrate.svg", "pointer.svg", "professor.svg", "warning.svg"],
+        )
 
 
 if __name__ == "__main__":

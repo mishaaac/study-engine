@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" role="img" aria-label="Go Gopher Profesor">
+  <title>Go Gopher Profesor — Study Engine</title>
+  <rect x="8" y="8" width="204" height="204" rx="28" fill="#181825" stroke="#45475a" stroke-width="3"/>
+  <!-- Chalkboard -->
+  <rect x="128" y="28" width="68" height="52" rx="8" fill="#313244" stroke="#fab387" stroke-width="2.5"/>
+  <line x1="140" y1="44" x2="182" y2="44" stroke="#a6e3a1" stroke-width="3" stroke-linecap="round"/>
+  <line x1="140" y1="56" x2="174" y2="56" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="140" y1="68" x2="166" y2="68" stroke="#cba6f7" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Ears -->
+  <circle cx="62" cy="70" r="14" fill="#74c7ec" stroke="#1e1e2e" stroke-width="3"/>
+  <circle cx="62" cy="70" r="6" fill="#fab387"/>
+  <circle cx="122" cy="70" r="14" fill="#74c7ec" stroke="#1e1e2e" stroke-width="3"/>
+  <circle cx="122" cy="70" r="6" fill="#fab387"/>
+  <!-- Gopher Body -->
+  <path d="M52 108 C52 62, 132 62, 132 108 L134 176 C134 190, 50 190, 50 176 Z" fill="#89dceb" stroke="#1e1e2e" stroke-width="3"/>
+  <!-- Belly -->
+  <ellipse cx="92" cy="156" rx="26" ry="22" fill="#cdd6f4" opacity="0.28"/>
+  <!-- Mortarboard Cap -->
+  <polygon points="92,42 132,56 92,70 52,56" fill="#313244" stroke="#fab387" stroke-width="2.5"/>
+  <line x1="126" y1="58" x2="132" y2="74" stroke="#fab387" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="132" cy="76" r="3.5" fill="#fab387"/>
+  <!-- Eyes + Glasses -->
+  <circle cx="77" cy="100" r="13" fill="#ffffff" stroke="#1e1e2e" stroke-width="2.5"/>
+  <circle cx="107" cy="100" r="13" fill="#ffffff" stroke="#1e1e2e" stroke-width="2.5"/>
+  <circle cx="80" cy="100" r="5.5" fill="#1e1e2e"/>
+  <circle cx="110" cy="100" r="5.5" fill="#1e1e2e"/>
+  <circle cx="82" cy="98" r="2" fill="#ffffff"/>
+  <circle cx="112" cy="98" r="2" fill="#ffffff"/>
+  <line x1="90" y1="100" x2="94" y2="100" stroke="#fab387" stroke-width="3"/>
+  <circle cx="77" cy="100" r="14" fill="none" stroke="#fab387" stroke-width="2.8"/>
+  <circle cx="107" cy="100" r="14" fill="none" stroke="#fab387" stroke-width="2.8"/>
+  <!-- Snout & Teeth -->
+  <ellipse cx="92" cy="118" rx="14" ry="8" fill="#f5e0dc"/>
+  <ellipse cx="92" cy="114" rx="7" ry="4.5" fill="#1e1e2e"/>
+  <rect x="86" y="122" width="5.5" height="9" rx="2" fill="#ffffff" stroke="#1e1e2e" stroke-width="1.5"/>
+  <rect x="92.5" y="122" width="5.5" height="9" rx="2" fill="#ffffff" stroke="#1e1e2e" stroke-width="1.5"/>
+  <!-- Pointer Stick & Arm -->
+  <path d="M128 136 Q146 124 152 108" fill="none" stroke="#74c7ec" stroke-width="10" stroke-linecap="round"/>
+  <line x1="146" y1="112" x2="164" y2="78" stroke="#fab387" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- Feet -->
+  <ellipse cx="72" cy="186" rx="13" ry="7" fill="#fab387" stroke="#1e1e2e" stroke-width="2.5"/>
+  <ellipse cx="112" cy="186" rx="13" ry="7" fill="#fab387" stroke="#1e1e2e" stroke-width="2.5"/>
+</svg>

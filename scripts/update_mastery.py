@@ -646,11 +646,18 @@ def recalculate_progress(
         if quiz_ok and ex_count >= 1 and senior_ok:
             entry["status"] = "mastered"
             if hint_level <= 1:
-                entry["mastery_score"] = 100
+                hint_base_score = 100
             elif hint_level == 2:
-                entry["mastery_score"] = 85
+                hint_base_score = 85
             else:
-                entry["mastery_score"] = 70
+                hint_base_score = 70
+
+            prev_score = int(entry.get("mastery_score", 0) or 0)
+            reps = int(srs.get("repetitions", 0) or 0)
+            if was_mastered and prev_score in (95, 100) and prev_score > hint_base_score and reps >= 1:
+                entry["mastery_score"] = prev_score
+            else:
+                entry["mastery_score"] = hint_base_score
 
             if not was_mastered:
                 newly_mastered.append(cid)
@@ -1126,6 +1133,11 @@ def cmd_record_hint(
     if level == 3:
         entry["srs"] = apply_hint_level3_penalty(prev_srs, today)
         srs_shortened = True
+        if entry.get("status") == "mastered":
+            entry["mastery_score"] = 70
+    elif level == 2 and entry.get("status") == "mastered":
+        cur_score = int(entry.get("mastery_score", 85) or 85)
+        entry["mastery_score"] = min(cur_score, 85)
 
     ds = _ensure_daily_session(progress, today_str)
     _append_unique(ds["concepts_practiced"], cid)
@@ -1236,6 +1248,15 @@ def cmd_record_review(
                 today=today,
                 force_interval_one=(hint_level >= 3),
             )
+            cur_score = int(entry.get("mastery_score", 0) or 0)
+            if hint_level <= 1:
+                recovered_target = 100 if hint_level == 0 else 95
+                if cur_score < recovered_target:
+                    entry["mastery_score"] = recovered_target
+            elif hint_level == 2 and cur_score > 85:
+                entry["mastery_score"] = 85
+            elif hint_level >= 3:
+                entry["mastery_score"] = 70
     elif tests_passed:
         entry["exercises_passed"] = max(1, int(entry.get("exercises_passed", 0) or 0))
         if hint_level >= 3:

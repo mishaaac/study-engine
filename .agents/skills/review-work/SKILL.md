@@ -5,8 +5,9 @@ description: >-
   senior-reviewer subagent, deterministically update mastery, unlocked_concepts,
   SM-2 SRS, projects, and automatic level-up via scripts/update_mastery.py,
   track anti-patterns in state/error_patterns.json via scripts/error_patterns.py,
-  refresh vault/00-Mapa-Ruta.canvas, and deliver clear pedagogical feedback in
-  Spanish. Use when the user invokes /review-work.
+  sync Labyrinth rewards via scripts/rewards.py, refresh vault/00-Mapa-Ruta.canvas,
+  and deliver clear pedagogical feedback in Spanish. Use when the user invokes
+  /review-work.
 ---
 
 # Review Work Skill (`/review-work`)
@@ -78,11 +79,16 @@ Evaluate the student's completed practice exercise inside the terminal Sandbox u
    ```bash
    python3 scripts/build_canvas.py --json
    ```
+4. Synchronize Labyrinth rewards deterministically:
+   ```bash
+   python3 scripts/rewards.py sync --json
+   ```
 
 Inspect the JSON outputs carefully:
 - `status`, `mastery_score`, `srs`, `newly_mastered`, `newly_unlocked`
 - `leveled_up`, `previous_level`, `current_level`, `level_progress` (`feynman_pending_modules`, `feynman_required_for_levelup`)
 - `recorded`, `improved`, `resolved` from `error_patterns.py`
+- `deltas` (`newly_unlocked_cards`, `draft_locked_cards`, `newly_available_boss_fights`, `newly_unlocked_secret_rooms`, `newly_unlocked_levels`) from `rewards.py`
 
 ### 4. Deliver Review Feedback in Spanish
 Present a structured, warm, actionable review in **Spanish**:
@@ -100,6 +106,10 @@ Present a structured, warm, actionable review in **Spanish**:
     - Si `leveled_up == true`, celebrar explícitamente el ascenso automático (`previous_level` -> `current_level`).
     - Mostrar progreso hacia el siguiente nivel (`level_progress`).
 - **Radar de anti-patrones:** If `recorded`, `improved`, or `resolved` is non-empty, mention clearly in Spanish which anti-pattern was logged, moved to `improving`, or celebrated as `resolved`.
+- **Recompensas de El Laberinto:**
+  - If `newly_unlocked_cards` is non-empty: announce in Spanish that the concept's collectible HTML card unlocked (`mastery_score >= 90%`) and can be compiled via **`/labyrinth`**.
+  - If the concept landed in `draft_locked_cards` (`85%` or `70%` due to hint level 2/3): explain warmly that its card is saved as `"draft_locked"` and will unlock once they pass an independent SRS review (`quality >= 4` -> `95%`/`100%`).
+  - If `newly_available_boss_fights`, `newly_unlocked_secret_rooms`, or `newly_unlocked_levels` is non-empty: celebrate those new Labyrinth rooms and invite the student to explore **`/labyrinth`**!
 - **Siguiente paso recomendado:**
   - If `level_progress.feynman_required_for_levelup == true`: invite the student explicitly to run **`/feynman`** to unlock their level upgrade!
   - Else if `level_progress.feynman_pending_modules` is non-empty: mention they just completed a module and can run **`/feynman`** to lock it in (compatible with `/voice`).
