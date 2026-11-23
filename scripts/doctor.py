@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Environment and repository health check for Study Engine (Phase 0).
+"""Environment and repository health check for Study Engine (Phases 0-4).
 
 Verifies:
-1. Repository structure, .gitignore copyright shield, and PreToolUse guard hook.
+1. Repository structure, .gitignore copyright shield, and PreToolUse guard hook (5/5 probes).
 2. Antigravity CLI (agy) installation and version.
 3. Context7 MCP availability (with clear sandbox awareness).
 4. Terminal sandbox readiness (agy --sandbox + OS sandbox backend).
 5. Python runtime and target language runtime configured in track.yaml.
+6. Ecosystem adapter schema and toolchain binaries (adapters/<slug>.yaml).
+7. Source mode readiness ("books" vs "official_only" + official_sources.yaml).
 
 Uses only the Python standard library.
 """
@@ -17,6 +19,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -24,6 +27,47 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from official_sources import OfficialSourcesError, load_official_sources  # noqa: E402
+
+REQUIRED_ADAPTER_KEYS: tuple[str, ...] = (
+    "schema_version",
+    "language",
+    "slug",
+    "file_extension",
+    "version_cmd",
+    "test_cmd",
+    "format_cmd",
+    "lint_cmd",
+    "optional_lint_cmd",
+    "context7_library",
+    "official_docs_url",
+)
+
+NON_EMPTY_ADAPTER_KEYS: tuple[str, ...] = (
+    "language",
+    "slug",
+    "file_extension",
+    "version_cmd",
+    "test_cmd",
+    "format_cmd",
+    "lint_cmd",
+    "context7_library",
+    "official_docs_url",
+)
+
+VALID_SOURCE_MODES: frozenset[str] = frozenset({"books", "official_only"})
+ADAPTER_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+MUTATING_FORMAT_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\bgofmt\b.*\s-w\b", "gofmt -w modifica archivos; usa 'gofmt -l .'"),
+    (r"\bprettier\b.*\s--write\b", "prettier --write modifica archivos; usa 'prettier --check .'"),
+    (r"\beslint\b.*\s--fix\b", "eslint --fix modifica archivos; omite --fix"),
+    (r"\bruff\s+check\b.*\s--fix\b", "ruff check --fix modifica archivos; omite --fix"),
+)
 
 REQUIRED_FILES: tuple[str, ...] = (
     "AGENTS.md",
@@ -588,11 +632,18 @@ def check_track_and_runtime(repo_root: Path) -> CheckResult:
     adapter_rel = str(track.get("adapter", "")).strip()
     if adapter_rel:
         adapter_path = repo_root / adapter_rel
-        if adapter_path.is_file():
-            adapter_data = parse_simple_yaml(adapter_path)
-            version_cmd = str(adapter_data.get("version_cmd", "")).strip()
-            if version_cmd:
-                candidate_cmds.append(shlex.split(version_cmd))
+        if not adapter_path.is_file():
+            return CheckResult(
+                id="target_runtime",
+                name=f"Runtime objetivo ({tech_name or tech_slug})",
+                status="FAIL",
+                detail=f"track.yaml apunta al adaptador inexistente '{adapter_rel}'.",
+                hint="Corrige la clave 'adapter' en track.yaml o crea el adaptador en adapters/.",
+            )
+        adapter_data = parse_simple_yaml(adapter_path)
+        version_cmd = str(adapter_data.get("version_cmd", "")).strip()
+        if version_cmd:
+            candidate_cmds.append(shlex.split(version_cmd))
 
     if not candidate_cmds:
         lookup_key = tech_slug or tech_name.lower()
@@ -618,11 +669,12 @@ def check_track_and_runtime(repo_root: Path) -> CheckResult:
         code, stdout, stderr = _run_cmd([resolved_bin, *cmd[1:]])
         version_line = _first_line(stdout) or _first_line(stderr)
         if code == 0 and version_line:
+            adapter_note = f", adapter: {adapter_rel}" if adapter_rel else ""
             return CheckResult(
                 id="target_runtime",
                 name=f"Runtime objetivo ({tech_name or tech_slug})",
                 status="OK",
-                detail=f"{version_line} (track en nivel inicial 'basic')",
+                detail=f"{version_line} (track en nivel inicial 'basic'{adapter_note})",
             )
 
     expected_cmds = " o ".join(" ".join(c) for c in candidate_cmds)
@@ -632,6 +684,314 @@ def check_track_and_runtime(repo_root: Path) -> CheckResult:
         status="FAIL",
         detail=f"No se encontró un runtime operativo para '{tech_name or tech_slug}' ({expected_cmds}).",
         hint=f"Instala {tech_name or tech_slug} y confirma que esté disponible en tu PATH.",
+    )
+
+
+def validate_adapter_data(
+    adapter_data: dict[str, Any],
+    *,
+    expected_slug: str | None = None,
+) -> list[str]:
+    """Validate an adapter YAML dict against docs/02-SCHEMAS.md Section 6."""
+    errors: list[str] = []
+    if not isinstance(adapter_data, dict):
+        return ["El adaptador debe ser un mapeo YAML válido."]
+
+    missing = [k for k in REQUIRED_ADAPTER_KEYS if k not in adapter_data]
+    if missing:
+        errors.append(f"Faltan claves obligatorias del esquema congelado: {', '.join(missing)}.")
+
+    if adapter_data.get("schema_version") != 1:
+        errors.append(f"schema_version debe ser 1 (recibido: {adapter_data.get('schema_version')!r}).")
+
+    for key in NON_EMPTY_ADAPTER_KEYS:
+        val = adapter_data.get(key)
+        if not isinstance(val, str) or not val.strip():
+            errors.append(f"La clave '{key}' debe ser un texto no vacío.")
+
+    opt_lint = adapter_data.get("optional_lint_cmd")
+    if opt_lint is not None and not isinstance(opt_lint, str):
+        errors.append("La clave 'optional_lint_cmd' debe ser un string (o cadena vacía).")
+
+    slug = str(adapter_data.get("slug", "")).strip()
+    if slug and not ADAPTER_SLUG_RE.match(slug):
+        errors.append(f"slug inválido: {slug!r} (usa kebab-case ASCII).")
+    if expected_slug and slug and slug != expected_slug:
+        errors.append(f"slug={slug!r} no coincide con el nombre del archivo ({expected_slug!r}).")
+
+    ext = str(adapter_data.get("file_extension", "")).strip()
+    if ext and not ext.startswith("."):
+        errors.append(f"file_extension debe empezar con '.' (recibido: {ext!r}).")
+
+    docs_url = str(adapter_data.get("official_docs_url", "")).strip()
+    if docs_url and not docs_url.startswith("https://"):
+        errors.append(f"official_docs_url debe comenzar con 'https://' (recibido: {docs_url!r}).")
+
+    # Enforce read-only format/lint commands (never mutate student code in practica/)
+    for cmd_key in ("format_cmd", "lint_cmd", "optional_lint_cmd"):
+        cmd_str = str(adapter_data.get(cmd_key, "")).strip()
+        if not cmd_str:
+            continue
+        for pat, msg in MUTATING_FORMAT_PATTERNS:
+            if re.search(pat, cmd_str):
+                errors.append(f"{cmd_key} viola modo solo lectura: {msg}.")
+        if re.search(r"\bruff\s+format\b", cmd_str) and "--check" not in cmd_str:
+            errors.append(f"{cmd_key} debe incluir '--check' para no modificar archivos del alumno.")
+        if re.search(r"\bcargo\s+fmt\b", cmd_str) and "--check" not in cmd_str:
+            errors.append(f"{cmd_key} debe incluir '--check' para no modificar archivos del alumno.")
+
+    return errors
+
+
+def _cmd_binary_available(cmd_str: str) -> tuple[bool, str]:
+    tokens = shlex.split(cmd_str)
+    if not tokens:
+        return False, ""
+    binary = tokens[0]
+    resolved = binary if os.path.isabs(binary) else shutil.which(binary)
+    return bool(resolved), binary
+
+
+def check_adapter_toolchain(repo_root: Path) -> CheckResult:
+    """Validate bundled adapters and active adapter tools declared in track.yaml."""
+    adapters_dir = repo_root / "adapters"
+    adapter_files = sorted(adapters_dir.glob("*.yaml")) if adapters_dir.is_dir() else []
+
+    broken_bundled: list[str] = []
+    valid_slugs: list[str] = []
+    for af in adapter_files:
+        try:
+            adata = parse_simple_yaml(af)
+        except OSError as exc:
+            broken_bundled.append(f"{af.name}: {exc}")
+            continue
+        errs = validate_adapter_data(adata, expected_slug=af.stem)
+        if errs:
+            broken_bundled.append(f"{af.name}: {' '.join(errs)}")
+        else:
+            valid_slugs.append(af.stem)
+
+    if broken_bundled:
+        return CheckResult(
+            id="ecosystem_adapter",
+            name="Adaptador de ecosistema y herramientas (adapters/)",
+            status="FAIL",
+            detail="Adaptadores inválidos detectados: " + " | ".join(broken_bundled),
+            hint="Corrige el esquema de los archivos en adapters/*.yaml según docs/02-SCHEMAS.md sección 6.",
+        )
+
+    track_path = repo_root / "track.yaml"
+    track = parse_simple_yaml(track_path) if track_path.is_file() else {}
+    tech_slug = str(track.get("technology_slug", "")).strip().lower()
+    tech_name = str(track.get("technology", "")).strip()
+    adapter_rel = str(track.get("adapter", "")).strip()
+
+    if not tech_slug and not tech_name:
+        if valid_slugs:
+            return CheckResult(
+                id="ecosystem_adapter",
+                name="Adaptadores de ecosistema (adapters/)",
+                status="OK",
+                detail=f"{len(valid_slugs)} adaptador(es) válidos listos: {', '.join(valid_slugs)}.",
+            )
+        return CheckResult(
+            id="ecosystem_adapter",
+            name="Adaptadores de ecosistema (adapters/)",
+            status="INFO",
+            detail="No hay archivos YAML en adapters/ todavía.",
+        )
+
+    if not adapter_rel:
+        candidate = adapters_dir / f"{tech_slug}.yaml"
+        if candidate.is_file():
+            return CheckResult(
+                id="ecosystem_adapter",
+                name=f"Adaptador de ecosistema ({tech_slug})",
+                status="WARN",
+                detail=f"Existe 'adapters/{tech_slug}.yaml', pero track.yaml tiene adapter vacío.",
+                hint=f'Configura adapter: "adapters/{tech_slug}.yaml" en track.yaml (o vuelve a ejecutar /init-engine).',
+            )
+        return CheckResult(
+            id="ecosystem_adapter",
+            name=f"Adaptador de ecosistema ({tech_name or tech_slug})",
+            status="INFO",
+            detail="Sin adaptador específico configurado en track.yaml (se usarán comandos del README de cada práctica).",
+            hint=f"Opcionalmente crea adapters/{tech_slug}.yaml siguiendo docs/02-SCHEMAS.md sección 6.",
+        )
+
+    adapter_path = repo_root / adapter_rel
+    if not adapter_path.is_file():
+        return CheckResult(
+            id="ecosystem_adapter",
+            name=f"Adaptador de ecosistema ({adapter_rel})",
+            status="FAIL",
+            detail=f"No se encontró el adaptador configurado en track.yaml: '{adapter_rel}'.",
+            hint="Verifica la ruta de 'adapter' en track.yaml.",
+        )
+
+    adapter_data = parse_simple_yaml(adapter_path)
+    errs = validate_adapter_data(adapter_data, expected_slug=adapter_path.stem)
+    if errs:
+        return CheckResult(
+            id="ecosystem_adapter",
+            name=f"Adaptador de ecosistema ({adapter_rel})",
+            status="FAIL",
+            detail=" ".join(errs),
+            hint="Corrige las claves del adaptador según docs/02-SCHEMAS.md sección 6.",
+        )
+
+    test_ok, test_bin = _cmd_binary_available(str(adapter_data["test_cmd"]))
+    fmt_ok, fmt_bin = _cmd_binary_available(str(adapter_data["format_cmd"]))
+    lint_ok, lint_bin = _cmd_binary_available(str(adapter_data["lint_cmd"]))
+    opt_cmd = str(adapter_data.get("optional_lint_cmd", "")).strip()
+    opt_ok, opt_bin = _cmd_binary_available(opt_cmd) if opt_cmd else (False, "")
+
+    if not test_ok:
+        return CheckResult(
+            id="ecosystem_adapter",
+            name=f"Adaptador activo ({adapter_rel})",
+            status="FAIL",
+            detail=f"Falta el binario de pruebas '{test_bin}' requerido por test_cmd='{adapter_data['test_cmd']}'.",
+            hint=f"Instala '{test_bin}' en tu PATH para que senior-reviewer pueda ejecutar tests en Sandbox.",
+        )
+
+    missing_quality: list[str] = []
+    if not fmt_ok:
+        missing_quality.append(f"format_cmd ({fmt_bin})")
+    if not lint_ok:
+        missing_quality.append(f"lint_cmd ({lint_bin})")
+
+    opt_note = (
+        f", optional_lint ({opt_bin}): {'OK' if opt_ok else 'omitido (opcional)'}"
+        if opt_cmd
+        else ""
+    )
+
+    if missing_quality:
+        return CheckResult(
+            id="ecosystem_adapter",
+            name=f"Adaptador activo ({adapter_rel})",
+            status="WARN",
+            detail=(
+                f"test_cmd ('{test_bin}') operativo, pero faltan herramientas de calidad: "
+                f"{', '.join(missing_quality)}{opt_note}."
+            ),
+            hint="Instala los linters/formateadores recomendados; mientras tanto senior-reviewer los marcará como 'skipped'.",
+        )
+
+    return CheckResult(
+        id="ecosystem_adapter",
+        name=f"Adaptador activo ({adapter_rel})",
+        status="OK",
+        detail=(
+            f"Herramientas listas: test ({test_bin}), format ({fmt_bin}), "
+            f"lint ({lint_bin}){opt_note}."
+        ),
+    )
+
+
+def check_source_mode(repo_root: Path) -> CheckResult:
+    """Validate track.yaml source_mode ('books' vs 'official_only') and official_sources.yaml."""
+    track_path = repo_root / "track.yaml"
+    track = parse_simple_yaml(track_path) if track_path.is_file() else {}
+    source_mode = str(track.get("source_mode") or "books").strip()
+    tech_slug = str(track.get("technology_slug", "")).strip().lower()
+
+    if source_mode not in VALID_SOURCE_MODES:
+        return CheckResult(
+            id="source_mode",
+            name="Modo de fuentes (source_mode)",
+            status="FAIL",
+            detail=f"source_mode inválido en track.yaml: {source_mode!r} (permitidos: 'books' o 'official_only').",
+            hint='Configura source_mode: "books" o "official_only" en track.yaml.',
+        )
+
+    official_path = repo_root / "official_sources.yaml"
+    official_summary: dict[str, Any] | None = None
+    if official_path.is_file():
+        try:
+            _, official_summary = load_official_sources(repo_root)
+        except OfficialSourcesError as exc:
+            return CheckResult(
+                id="source_mode",
+                name="Modo de fuentes (source_mode)",
+                status="FAIL",
+                detail=f"official_sources.yaml contiene errores: {exc.message_es}",
+                hint="Ejecuta 'python3 scripts/official_sources.py validate' para revisar el catálogo.",
+            )
+
+    if source_mode == "official_only":
+        if official_summary is None:
+            return CheckResult(
+                id="source_mode",
+                name="Modo de fuentes (official_only)",
+                status="FAIL",
+                detail="source_mode='official_only' requiere official_sources.yaml en la raíz del repositorio.",
+                hint="Restaura official_sources.yaml o cambia source_mode a 'books'.",
+            )
+        if not tech_slug:
+            return CheckResult(
+                id="source_mode",
+                name="Modo de fuentes (official_only)",
+                status="OK",
+                detail=(
+                    f"official_sources.yaml válido ({official_summary['technologies_count']} tecnologías catalogadas: "
+                    f"{', '.join(sorted(official_summary['technologies'].keys()))})."
+                ),
+            )
+        tech_info = official_summary["technologies"].get(tech_slug)
+        if tech_info:
+            return CheckResult(
+                id="source_mode",
+                name=f"Modo Sin Libro (official_only: {tech_slug})",
+                status="OK",
+                detail=(
+                    f"Catálogo oficial listo ({tech_info['modules_count']} módulos, "
+                    f"{tech_info['concepts_count']} conceptos, Context7: {tech_info['context7_library']}); "
+                    "no requiere archivos en libros_raw/."
+                ),
+            )
+        return CheckResult(
+            id="source_mode",
+            name=f"Modo Sin Libro (official_only: {tech_slug})",
+            status="INFO",
+            detail=(
+                f"'{tech_slug}' no está pre-catalogado en official_sources.yaml; "
+                "/ingest-books usará estrategia extensible con Context7 MCP y docs oficiales."
+            ),
+            hint="Asegúrate de tener Context7 MCP activo en tu sesión de agy antes de ejecutar /ingest-books.",
+        )
+
+    # source_mode == "books"
+    libros_dir = repo_root / "libros_raw"
+    if not libros_dir.is_dir():
+        return CheckResult(
+            id="source_mode",
+            name="Modo de fuentes (books)",
+            status="FAIL",
+            detail="No existe la carpeta libros_raw/.",
+            hint="Crea libros_raw/ o cambia source_mode a 'official_only'.",
+        )
+
+    ignored = {".gitkeep", ".DS_Store", "Thumbs.db"}
+    book_dirs = [p for p in libros_dir.iterdir() if p.is_dir() and p.name not in ignored]
+    if book_dirs:
+        return CheckResult(
+            id="source_mode",
+            name="Modo de fuentes (books)",
+            status="OK",
+            detail=f"{len(book_dirs)} carpeta(s) de libro detectadas en libros_raw/ (official_sources.yaml también disponible).",
+        )
+
+    return CheckResult(
+        id="source_mode",
+        name="Modo de fuentes (books)",
+        status="INFO",
+        detail="libros_raw/ aún no contiene libros (plantilla limpia).",
+        hint=(
+            "Prueba rápida: copia examples/demo-book a libros_raw/demo-go, convierte un PDF/EPUB/MD "
+            "con 'python3 scripts/book_prep.py', o usa source_mode: 'official_only'."
+        ),
     )
 
 
@@ -645,6 +1005,8 @@ def run_all_checks(repo_root: Path) -> list[CheckResult]:
         check_sandbox(),
         check_python_runtime(),
         check_track_and_runtime(repo_root),
+        check_adapter_toolchain(repo_root),
+        check_source_mode(repo_root),
     ]
 
 
@@ -660,7 +1022,7 @@ def build_summary(results: list[CheckResult]) -> dict[str, int]:
 def render_human_report(repo_root: Path, results: list[CheckResult]) -> str:
     summary = build_summary(results)
     lines = [
-        "=== Study Engine Doctor (Fase 0) ===",
+        "=== Study Engine Doctor ===",
         f"Repositorio: {repo_root}",
         "",
     ]
@@ -677,9 +1039,15 @@ def render_human_report(repo_root: Path, results: list[CheckResult]) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Diagnostica el entorno y cimientos de Study Engine (Fase 0)."
+        description="Diagnostica el entorno, seguridad, adaptadores y modo de fuentes de Study Engine."
+    )
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=None,
+        help="Ruta raíz del repositorio (por defecto se infiere desde scripts/).",
     )
     parser.add_argument(
         "--json",
@@ -687,9 +1055,13 @@ def main() -> int:
         dest="as_json",
         help="Emite el reporte en formato JSON UTF-8 estricto (schema_version: 1).",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = (
+        args.repo_root.resolve()
+        if args.repo_root is not None
+        else Path(__file__).resolve().parent.parent
+    )
     results = run_all_checks(repo_root)
     summary = build_summary(results)
 

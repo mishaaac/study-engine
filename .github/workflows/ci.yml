@@ -1,0 +1,39 @@
+name: Study Engine CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate-and-test:
+    name: Unit Tests, Schema Contracts & Plugin Manifest
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run zero-dependency unittest suite
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run test suite with pytest
+        run: |
+          python3 -m pip install --disable-pip-version-check pytest
+          pytest -v
+
+      - name: Validate frozen JSON/YAML schemas, adapters, security guard & clean template
+        run: python3 scripts/validate_repo.py --check-clean-template --json
+
+      - name: Validate Antigravity plugin manifest (agy CLI when available)
+        run: |
+          if command -v agy >/dev/null 2>&1; then
+            agy plugin validate --strict --json .agents
+          else
+            echo "agy CLI not preinstalled on GitHub runner; plugin manifest and components verified deterministically by scripts/validate_repo.py."
+          fi

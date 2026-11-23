@@ -1,35 +1,98 @@
 ---
 name: ingest-books
 description: >-
-  Ingest new or modified Markdown book chapters from libros_raw/ into .ai_kb/
+  Ingest new or modified Markdown book chapters from libros_raw/ (source_mode:
+  books) OR build a canonical official syllabus from official_sources.yaml +
+  Context7 MCP without local books (source_mode: official_only) into .ai_kb/
   (syllabus.json, conceptos/*.md, and ingestion_log.json) using deterministic
-  SHA-256 detection, the chapter-extractor subagent (one chapter per call),
-  targeted Context7 MCP errata checks against track.yaml target_version, and
-  deterministic incremental multi-book merging via scripts/merge_syllabus.py
-  without duplicating concepts or altering state/progreso.json. Use when the
-  user invokes /ingest-books or adds chapters/books to libros_raw/.
+  SHA-256 detection, chapter-extractor (one chapter per call), targeted Context7
+  errata checks, and scripts/merge_syllabus.py without duplicating concepts or
+  altering state/progreso.json. Use when the user invokes /ingest-books or adds
+  chapters/books to libros_raw/.
 ---
 
-# Ingest Books Skill (`/ingest-books`)
+# Ingest Books & Official Sources Skill (`/ingest-books`)
 
-Distill Markdown book chapters from `libros_raw/` into Study Engine's private knowledge base (`.ai_kb/syllabus.json`, `.ai_kb/conceptos/*.md`, and `.ai_kb/ingestion_log.json`) using a strict **Map-Reduce + targeted Context7 + deterministic multi-book merge** pipeline.
+Build or incrementally enrich Study Engine's private knowledge base (`.ai_kb/syllabus.json`, `.ai_kb/conceptos/*.md`, and `.ai_kb/ingestion_log.json` in `books` mode) supporting both:
+- **`source_mode: "books"`:** Strict **Map-Reduce (`chapter-extractor`, 1 chapter per call) + SHA-256 + targeted Context7 errata + deterministic multi-book merge**.
+- **`source_mode: "official_only"` (Modo "Sin Libro"):** Canonical syllabus from **`official_sources.yaml` + Context7 MCP** merged deterministically via `scripts/merge_syllabus.py` **without requiring any files in `libros_raw/`**.
 
 ## Non-Negotiable Rules
 - **Spanish for the student:** All conversation, error messages, progress summaries, syllabus titles, errata notes, and distilled `.ai_kb/conceptos/*.md` content must be in **Spanish** (warm, structured professor tone), preserving standard English programming terms where appropriate.
 - **Strict workspace boundaries:** **Never** create, modify, rename, or delete anything inside `libros_raw/` or `practica/`.
-- **Preserve student progress 100% intact:** **Never** modify `state/progreso.json` or `state/error_patterns.json` during `/ingest-books`. Adding a second book enriches `.ai_kb/syllabus.json` (`sources`, `context7_errata`, `recommended_practice_types`) and `.ai_kb/conceptos/<id>.md` without ever resetting mastery, streaks, SRS intervals, or `unlocked_concepts`.
-- **Context isolation (Map-Reduce):** **Never** read raw chapter files from `libros_raw/` directly in the main conversation context. Always delegate reading and extracting to the `chapter-extractor` subagent — strictly **one chapter per `invoke_subagent` call**.
-- **Deterministic syllabus merge:** Always merge into `.ai_kb/syllabus.json` via `scripts/merge_syllabus.py` so concepts are never duplicated by `id`, `sources` accumulate cleanly across books, and DAG/module integrity is enforced deterministically.
+- **Preserve student progress 100% intact:** **Never** modify `state/progreso.json` or `state/error_patterns.json` during `/ingest-books`. Merging additional books or official sources enriches `.ai_kb/syllabus.json` and `.ai_kb/conceptos/<id>.md` without ever resetting mastery, streaks, SRS intervals, or `unlocked_concepts`.
+- **Context isolation in `books` mode (Map-Reduce):** **Never** read raw chapter files from `libros_raw/` directly in the main conversation context. Always delegate reading and extracting to `chapter-extractor` — strictly **one chapter per `invoke_subagent` call**.
+- **Deterministic syllabus merge:** Always merge into `.ai_kb/syllabus.json` via `scripts/merge_syllabus.py` so concepts are never duplicated by `id`, `sources` accumulate cleanly, and DAG/module integrity is enforced deterministically.
 - **Frozen schemas:** Strictly conform to `docs/02-SCHEMAS.md` Sections 2 and 3 (`schema_version: 1`, English `snake_case` keys, strict UTF-8 JSON with zero comments).
 
 ## Steps
 
-### 1. Validate `track.yaml`
+### 1. Validate `track.yaml` & Route by `source_mode`
 - Read `track.yaml` at the repository root.
 - Verify `technology` and `technology_slug` are non-empty.
   - If `track.yaml` is still an empty template, stop immediately and ask the student in Spanish to run `/init-engine` first.
-- Note `technology`, `technology_slug`, `target_version`, `focus`, `source_mode`, and `adapter`.
-- If `adapter` points to an existing YAML file (e.g., `adapters/go.yaml`), read it to note `context7_library` if present.
+- Note `technology`, `technology_slug`, `target_version`, `focus`, `source_mode` (default `"books"`), and `adapter`.
+- If `adapter` points to an existing YAML file (e.g., `adapters/go.yaml`), read it to note `context7_library` and `official_docs_url`.
+- **Route cleanly:**
+  - If `source_mode == "official_only"` -> execute **Branch A (`official_only` — Modo "Sin Libro")** below and skip Steps 2–7 of Branch B.
+  - If `source_mode == "books"` -> execute **Branch B (`books` — Libros en `libros_raw/`)**.
+
+---
+
+## Branch A — Modo "Sin Libro" (`source_mode: "official_only"`)
+
+### A1. Inspect Official Catalog & Idempotent Fast Exit
+1. Query `official_sources.yaml` deterministically:
+   ```bash
+   python3 scripts/official_sources.py show --slug "<technology_slug>" --json
+   ```
+2. Check if `.ai_kb/syllabus.json` already exists:
+   - If it exists for `<technology_slug>` with `verified_target_version == <target_version>`, already contains every canonical concept of `official_sources.yaml` (when `in_catalog == true`) or already has a populated `official-<technology_slug>` syllabus (when `in_catalog == false`), and every corresponding `.ai_kb/conceptos/<id>.md` exists (and the student did not explicitly ask to refresh):
+     - **FAST EXIT:** Confirm concisely in Spanish that the official syllabus for `<technology> <target_version>` is already up to date with 0 pending changes (mentioning they can run `/next-lesson` right away or ask explicitly to refresh). Stop.
+
+### A2. Stage Canonical Extraction Batch (`.ai_kb/tmp/official_batch.json`)
+- **Case 1 — Technology cataloged in `official_sources.yaml` (`in_catalog == true`):**
+  Export the deterministic batch directly:
+  ```bash
+  python3 scripts/official_sources.py export-batch \
+    --slug "<technology_slug>" \
+    --target-version "<target_version>" \
+    --output .ai_kb/tmp/official_batch.json \
+    --json
+  ```
+- **Case 2 — Custom / uncataloged technology (`in_catalog == false`, extensible):**
+  1. Resolve the official documentation library once via Context7 MCP (`resolve-library-id`) and perform 1–3 focused `query-docs` calls for `<technology> <target_version>` official tutorials and core reference.
+  2. Build a progressive 3-level (`basic`, `intermediate`, `advanced`) extraction batch JSON in `.ai_kb/tmp/official_batch.json` matching `scripts/merge_syllabus.py`'s exact batch contract (`book_slug: "official-<technology_slug>"`, `chapter_file: "<NN>-<module-slug>.md"`, valid DAG prerequisites, Spanish titles, and `section_hint` with official doc references).
+
+### A3. Targeted Context7 Errata & Version Alignment
+- When `target_version` is non-empty, resolve `context7_library` (from `adapters/<slug>.yaml` or `official_sources.yaml`, or via `resolve-library-id`) and run at most 1–3 focused `query-docs` calls for modern idioms/changes in `<target_version>`.
+- Populate `context7_errata_by_concept` inside `.ai_kb/tmp/official_batch.json` only where concrete version notes apply.
+- **Graceful fallback:** If Context7 MCP is unavailable, keep `"context7_errata_by_concept": {}` and report transparently in Spanish without failing.
+
+### A4. Merge Deterministically, Write `.ai_kb/conceptos/*.md` & Sync Canvas
+1. Merge into `.ai_kb/syllabus.json` using the exact same deterministic engine:
+   ```bash
+   python3 scripts/merge_syllabus.py --input .ai_kb/tmp/official_batch.json --json
+   ```
+   Verify `ok == true` and note `created_concepts`, `merged_concepts`, and `enriched_progressed_concepts`.
+2. Create (or incrementally enrich without erasing prior book notes) `.ai_kb/conceptos/<concept_id>.md` in Spanish using the standard concept-sheet template from Branch B Step 6 (citing the official documentation URLs under `## Fuentes oficiales`).
+3. Validate `.ai_kb/syllabus.json` deterministically:
+   ```bash
+   python3 scripts/merge_syllabus.py --validate --json
+   ```
+4. If `vault/00-Mapa-Ruta.canvas` already exists or `state/progreso.json` already has started concepts, refresh the visual map:
+   ```bash
+   python3 scripts/build_canvas.py --json
+   ```
+5. Present a clear, encouraging Spanish summary reporting:
+   - Mode (`official_only`, zero files required in `libros_raw/`).
+   - Modules and concepts created/enriched across `basic`, `intermediate`, and `advanced`.
+   - Context7 version notes verified (or transparent fallback notice).
+   - Next step: run **`/next-lesson`** to begin the first `basic` lesson.
+
+---
+
+## Branch B — Libros en `libros_raw/` (`source_mode: "books"`)
 
 ### 2. Run Deterministic Validation & Zero-Token Fast Exit
 - Run:
@@ -41,7 +104,11 @@ Distill Markdown book chapters from `libros_raw/` into Study Engine's private kn
      - Stop immediately. Do **not** invoke subagents or Context7.
      - Present every item in `format_errors` clearly in Spanish along with its `hint_es`, reminding the student of the required convention: `libros_raw/<libro-en-kebab-case>/<NN-capitulo.md>`.
   2. **If `summary.total_chapters == 0`:**
-     - Stop immediately. Tell the student in Spanish that `libros_raw/` has no chapters yet and display the expected folder/chapter convention (`libros_raw/<libro>/01-capitulo.md`). If `source_mode == "official_only"`, note that `/ingest-books` is specifically for local Markdown books in `libros_raw/`.
+     - Stop immediately. Tell the student in Spanish that `libros_raw/` has no chapters yet and show:
+       - Folder/chapter convention (`libros_raw/<libro>/01-capitulo.md`),
+       - Quick demo option (`cp -r examples/demo-book libros_raw/demo-go`),
+       - Optional local converter (`python3 scripts/book_prep.py --input <libro.epub|pdf|md> --book-slug <slug>`),
+       - Or switching `source_mode: "official_only"` in `track.yaml` to study without books.
   3. **If `has_work == false` (`pending == 0`, `modified == 0`, `error == 0`):**
      - **FAST EXIT — ZERO EXTRA WORK:** Stop immediately without calling `chapter-extractor`, without calling Context7 MCP, and without editing any files.
      - Report concisely in Spanish how many books and chapters are already `processed` and confirm that 0 new or modified files were detected.
@@ -87,7 +154,7 @@ Distill Markdown book chapters from `libros_raw/` into Study Engine's private kn
 ### 5. Targeted Context7 Errata Verification (Version Diffs Only)
 - Execute this step **only** when `target_version` in `track.yaml` is non-empty **and** at least one extracted concept contains non-empty `version_sensitive_apis` (or the book's `edition_version_hint` indicates an older edition covering version-sensitive stdlib/language APIs).
 - **Keep Context7 usage minimal and strictly scoped to version errata:**
-  1. Resolve the official library ID **once** per `/ingest-books` run (skip if `adapters/<technology_slug>.yaml` already gives a Context7 `/org/project` ID):
+  1. Resolve the official library ID **once** per `/ingest-books` run (preferring `context7_library` from `adapters/<technology_slug>.yaml` when present):
      - Call `call_mcp_tool` with `ServerName: "context7"`, `ToolName: "resolve-library-id"`, `Arguments: {"libraryName": "<technology>", "query": "<technology> <target_version> official documentation and language/stdlib changes"}`.
   2. Deduplicate flagged `version_sensitive_apis` across the newly extracted concepts and query **only** concrete version-sensitive topics via:
      - `call_mcp_tool` with `ServerName: "context7"`, `ToolName: "query-docs"`, `Arguments: {"libraryId": "<resolved_id>", "query": "<focused single-topic version diff query for target_version>", "language": "<technology>"}`.
@@ -158,15 +225,15 @@ Distill Markdown book chapters from `libros_raw/` into Study Engine's private kn
      ## Erratas y novedades de Context7 (<target_version>)
      - <Notas verificadas en Context7, o "Sin erratas relevantes detectadas para <target_version>.">
 
-     ## Fuentes en libros_raw
+     ## Fuentes
      - `<book>/<chapter>` — <section_hint> (`depth: <level>`)
      ```
    - **For every concept in `merged_concepts` (second book / multi-chapter enrichment):**
      - Read the existing `.ai_kb/conceptos/<concept_id>.md` first!
-     - **NEVER erase or overwrite Book 1's distilled knowledge.** Instead:
+     - **NEVER erase or overwrite prior distilled knowledge.** Instead:
        - Sync the frontmatter `sources` and `prerequisites` lists to match the merged entry in `.ai_kb/syllabus.json`.
-       - Append new non-duplicate bullet points to `## Ideas clave`, `## Patrones y sintaxis`, `## Trampas comunes`, `## Erratas y novedades de Context7`, and `## Fuentes en libros_raw`.
-       - Add a focused subsection `## Perspectiva adicional (<book_slug>)` when the second book provides deeper mental models, trade-offs, or intermediate/advanced nuances.
+       - Append new non-duplicate bullet points to `## Ideas clave`, `## Patrones y sintaxis`, `## Trampas comunes`, `## Erratas y novedades de Context7`, and `## Fuentes`.
+       - Add a focused subsection `## Perspectiva adicional (<book_slug>)` when the additional source provides deeper mental models, trade-offs, or intermediate/advanced nuances.
 
 3. **Record every processed chapter deterministically in `.ai_kb/ingestion_log.json`:**
    - For each successfully ingested chapter, execute:

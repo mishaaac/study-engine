@@ -1,0 +1,11 @@
+schema_version: 1
+language: "Python"
+slug: "python"
+file_extension: ".py"
+version_cmd: "python3 --version"
+test_cmd: "python3 -m unittest discover -v"
+format_cmd: "ruff format --check ."
+lint_cmd: "python3 -m compileall -q ."
+optional_lint_cmd: "ruff check ."
+context7_library: "python/cpython"
+official_docs_url: "https://docs.python.org/3/"

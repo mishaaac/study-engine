@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic progress, mastery, unlocked_concepts, hints, Feynman, and level-up engine (Phases 2-3).
+"""Deterministic progress, mastery, unlocked_concepts, hints, Feynman, projects, and level-up engine (Phases 2-4).
 
 Manages state/progreso.json strictly conforming to docs/02-SCHEMAS.md Section 4
 (schema_version: 1, strict UTF-8 JSON with zero comments, atomic writes).
@@ -11,6 +11,7 @@ Subcommands:
 - record-quiz    : Record mandatory written quiz outcome and sync note frontmatter.
 - record-hint    : Record graduated hint level (1..3), mastery impact, and SRS level-3 penalty.
 - record-review  : Record Sandbox test + senior review outcomes, SM-2 SRS, projects, and level-up.
+- record-project : Register or update a local_project/github_project and evaluate automatic level-up.
 - record-feynman : Record Feynman test pass/fail for concepts, module, or level and check level-up.
 - recalculate    : Recompute mastery, unlocked_concepts, and automatic level-up rules.
 - close-day      : Persist daily_session.summary_es and next_step_es before /end-day card render.
@@ -1317,6 +1318,112 @@ def cmd_record_review(
     }
 
 
+def cmd_record_project(
+    repo_root: Path,
+    *,
+    project_id: str,
+    project_type: str,
+    project_path: str,
+    level: str | None,
+    status: str,
+    today: date,
+) -> dict[str, Any]:
+    progress_path = repo_root / "state" / "progreso.json"
+    progress = load_progress(progress_path)
+    syllabus = load_syllabus(repo_root / ".ai_kb" / "syllabus.json")
+
+    pid = project_id.strip()
+    if not PROJECT_ID_RE.match(pid):
+        raise StateError(
+            f"project_id inválido: {project_id!r}. Usa kebab-case ASCII (ej. 'proj-01-cli-tareas').",
+            code="invalid_project_id",
+        )
+    ptype = project_type.strip()
+    if ptype not in VALID_PROJECT_TYPES:
+        raise StateError(
+            f"project_type inválido: {project_type!r}. Usa 'local_project' o 'github_project'.",
+            code="invalid_project_type",
+        )
+    pstatus = status.strip()
+    if pstatus not in VALID_PROJECT_STATUSES:
+        raise StateError(
+            f"status de proyecto inválido: {status!r}. Usa 'in_progress' o 'completed'.",
+            code="invalid_project_status",
+        )
+
+    expected_prefix = (
+        "practica/03-proyectos-locales/"
+        if ptype == "local_project"
+        else "practica/04-proyectos-github/"
+    )
+    clean_path = _validate_rel_posix_path(project_path, expected_prefix, "project_path")
+    if len(clean_path.split("/")) < 3:
+        raise StateError(
+            f"project_path debe señalar una carpeta de proyecto dentro de '{expected_prefix}': {project_path!r}.",
+            code="invalid_path",
+        )
+
+    resolved_level = level.strip() if level else str(progress["current_level"])
+    if resolved_level not in LEVEL_ORDER:
+        raise StateError(
+            f"Nivel de proyecto inválido: {resolved_level!r}. Usa basic, intermediate o advanced.",
+            code="invalid_level",
+        )
+
+    today_str = today.isoformat()
+    project_obj: dict[str, Any] = {
+        "id": pid,
+        "type": ptype,
+        "level": resolved_level,
+        "path": clean_path,
+        "status": pstatus,
+        "completed_at": today_str if pstatus == "completed" else None,
+    }
+
+    created = True
+    for idx, existing_p in enumerate(progress["projects"]):
+        if isinstance(existing_p, dict) and existing_p.get("id") == pid:
+            progress["projects"][idx] = project_obj
+            created = False
+            break
+    if created:
+        progress["projects"].append(project_obj)
+
+    ds = _ensure_daily_session(progress, today_str)
+    if pstatus == "completed":
+        _update_streak(progress, today)
+
+    recalc = recalculate_progress(progress, syllabus, today)
+
+    if recalc["leveled_up"]:
+        ds["next_step_es"] = (
+            f"¡Nivel {recalc['current_level']} desbloqueado tras completar '{pid}'! "
+            "Ejecuta /next-lesson para iniciar el nuevo bloque o /end-day para ver tu DNI."
+        )
+    elif recalc["level_progress"].get("feynman_required_for_levelup"):
+        ds["next_step_es"] = (
+            "Proyecto registrado con éxito. Ejecuta /feynman para completar la prueba Feynman "
+            "y desbloquear tu ascenso de nivel."
+        )
+    elif pstatus == "completed":
+        ds["next_step_es"] = (
+            f"Proyecto '{pid}' completado. Ejecuta /end-day para actualizar tu Dashboard o /next-lesson para continuar."
+        )
+
+    _atomic_write_json(progress_path, progress)
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "action": "record-project",
+        "created": created,
+        "project": project_obj,
+        "projects_count": len(progress["projects"]),
+        "streak": dict(progress["streak"]),
+        **recalc,
+    }
+
+
 def _parse_csv_concepts(raw_values: list[str] | None) -> list[str]:
     if not raw_values:
         return []
@@ -1603,6 +1710,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--date", default=None)
     p_rev.add_argument("--json", action="store_true", dest="as_json")
 
+    p_proj = sub.add_parser(
+        "record-project",
+        help="Registra o actualiza un proyecto (local_project o github_project) y evalúa ascenso de nivel.",
+    )
+    p_proj.add_argument("--id", required=True, dest="project_id")
+    p_proj.add_argument("--type", required=True, choices=sorted(VALID_PROJECT_TYPES), dest="project_type")
+    p_proj.add_argument("--path", required=True, dest="project_path")
+    p_proj.add_argument("--level", choices=VALID_LEVELS, default=None)
+    p_proj.add_argument("--status", choices=sorted(VALID_PROJECT_STATUSES), default="completed")
+    p_proj.add_argument("--date", default=None)
+    p_proj.add_argument("--json", action="store_true", dest="as_json")
+
     p_feyn = sub.add_parser(
         "record-feynman",
         help="Registra el resultado de la prueba Feynman por conceptos, módulo o nivel.",
@@ -1661,6 +1780,16 @@ def _render_human(result: dict[str, Any]) -> str:
         return (
             f"[OK] Revisión de {result['concept_id']}: status={result['status']} "
             f"(score={result['mastery_score']}){lvl_msg}"
+        )
+    if action == "record-project":
+        lvl_msg = (
+            f" | ¡SUBIDA DE NIVEL: {result['previous_level']} -> {result['current_level']}!"
+            if result.get("leveled_up")
+            else f" | nivel={result['current_level']}"
+        )
+        proj = result["project"]
+        return (
+            f"[OK] Proyecto registrado: {proj['id']} ({proj['type']}, status={proj['status']}){lvl_msg}"
         )
     if action == "record-feynman":
         lvl_msg = (
@@ -1725,6 +1854,16 @@ def main(argv: list[str] | None = None) -> int:
                 project_id=args.project_id,
                 project_type=args.project_type,
                 project_path=args.project_path,
+                today=_parse_iso_date(args.date),
+            )
+        elif args.command == "record-project":
+            result = cmd_record_project(
+                repo_root,
+                project_id=args.project_id,
+                project_type=args.project_type,
+                project_path=args.project_path,
+                level=args.level,
+                status=args.status,
                 today=_parse_iso_date(args.date),
             )
         elif args.command == "record-feynman":

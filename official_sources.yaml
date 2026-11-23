@@ -1,0 +1,509 @@
+# Study Engine — Official Sources Catalog (Mode: "official_only")
+# Canonical syllabus catalog by level (basic -> intermediate -> advanced) using
+# official documentation and Context7 MCP without requiring local books in libros_raw/.
+schema_version: 1
+default_strategy:
+  context7_enabled: true
+  fallback_behavior: "use_context7_and_official_docs"
+  notes_es: "Si una tecnología no figura en este catálogo inicial, /ingest-books consulta Context7 MCP y la documentación oficial para construir un temario progresivo (basic -> intermediate -> advanced) y lo fusiona con scripts/merge_syllabus.py."
+technologies:
+  go:
+    technology: "Go"
+    slug: "go"
+    adapter: "adapters/go.yaml"
+    context7_library: "golang/go"
+    official_docs:
+      - title: "A Tour of Go"
+        url: "https://go.dev/tour/"
+        level: "basic"
+      - title: "Effective Go"
+        url: "https://go.dev/doc/effective_go"
+        level: "intermediate"
+      - title: "Go Standard Library & Language Spec"
+        url: "https://pkg.go.dev/std"
+        level: "advanced"
+    modules:
+      - id: "mod-01-fundamentos-go"
+        order: 1
+        title: "Fundamentos y tipos en Go"
+        level: "basic"
+        concepts:
+          - id: "go-toolchain-y-modulos"
+            title: "Entorno Go, módulos y estructura básica"
+            level: "basic"
+            prerequisites: []
+            recommended_practice_types: ["isolated"]
+            section_hint: "A Tour of Go: Packages y Go Modules (https://go.dev/doc/tutorial/create-module)"
+            context7_query: "go mod init packages toolchain go test basics"
+          - id: "variables-tipos-y-constantes"
+            title: "Variables, tipos básicos, valores cero y constantes"
+            level: "basic"
+            prerequisites: ["go-toolchain-y-modulos"]
+            recommended_practice_types: ["isolated", "debug"]
+            section_hint: "A Tour of Go: Basic types, zero values y constants (https://go.dev/tour/basics/11)"
+            context7_query: "Go basic types zero values short variable declaration constants"
+          - id: "control-de-flujo-go"
+            title: "Control de flujo: for, if con inicialización y switch"
+            level: "basic"
+            prerequisites: ["variables-tipos-y-constantes"]
+            recommended_practice_types: ["isolated", "combined", "algorithm"]
+            section_hint: "A Tour of Go: Flow control statements (https://go.dev/tour/flowcontrol/1)"
+            context7_query: "Go for loop range over integer if switch defer"
+      - id: "mod-02-funciones-y-colecciones-go"
+        order: 2
+        title: "Funciones, errores y estructuras de datos en Go"
+        level: "basic"
+        concepts:
+          - id: "funciones-y-errores-go"
+            title: "Funciones, retornos múltiples y manejo básico de errores"
+            level: "basic"
+            prerequisites: ["control-de-flujo-go"]
+            recommended_practice_types: ["isolated", "combined", "debug"]
+            section_hint: "Effective Go: Multiple return values y Errors (https://go.dev/doc/effective_go#errors)"
+            context7_query: "Go functions multiple return values errors.New fmt.Errorf"
+          - id: "slices-y-maps-go"
+            title: "Slices, maps y paquete estándar slices/maps"
+            level: "basic"
+            prerequisites: ["funciones-y-errores-go"]
+            recommended_practice_types: ["combined", "algorithm", "debug"]
+            section_hint: "Go Slices: usage and internals (https://go.dev/blog/slices-intro)"
+            context7_query: "Go slices make append cap maps standard library slices package"
+          - id: "structs-y-metodos-go"
+            title: "Structs, punteros básicos y métodos con receiver"
+            level: "basic"
+            prerequisites: ["slices-y-maps-go"]
+            recommended_practice_types: ["combined", "local_project"]
+            section_hint: "A Tour of Go: Structs, pointers and methods (https://go.dev/tour/methods/1)"
+            context7_query: "Go structs value vs pointer receivers methods"
+      - id: "mod-03-interfaces-y-testing-go"
+        order: 3
+        title: "Interfaces, errores idiomáticos y pruebas en Go"
+        level: "intermediate"
+        concepts:
+          - id: "interfaces-y-composicion-go"
+            title: "Interfaces implícitas y composición mediante embedding"
+            level: "intermediate"
+            prerequisites: ["structs-y-metodos-go"]
+            recommended_practice_types: ["isolated", "combined"]
+            section_hint: "Effective Go: Interfaces and embedding (https://go.dev/doc/effective_go#interfaces)"
+            context7_query: "Go implicit interfaces struct embedding polymorphism"
+          - id: "errores-envueltos-y-sentinel"
+            title: "Errores envueltos (%w), errors.Is y errors.As"
+            level: "intermediate"
+            prerequisites: ["interfaces-y-composicion-go"]
+            recommended_practice_types: ["combined", "debug"]
+            section_hint: "Working with Errors in Go (https://go.dev/blog/go1.13-errors)"
+            context7_query: "Go error wrapping fmt.Errorf %w errors.Is errors.As errors.Join"
+          - id: "testing-y-table-driven-go"
+            title: "Testing idiomático, table-driven tests y subtests"
+            level: "intermediate"
+            prerequisites: ["errores-envueltos-y-sentinel"]
+            recommended_practice_types: ["combined", "github_project"]
+            section_hint: "Testing package documentation (https://pkg.go.dev/testing)"
+            context7_query: "Go testing package t.Run table driven tests benchmarks"
+      - id: "mod-04-concurrencia-go"
+        order: 4
+        title: "Concurrencia estructurada en Go"
+        level: "intermediate"
+        concepts:
+          - id: "goroutines-y-canales"
+            title: "Goroutines, channels, select y sincronización con sync"
+            level: "intermediate"
+            prerequisites: ["testing-y-table-driven-go"]
+            recommended_practice_types: ["isolated", "debug", "github_project"]
+            section_hint: "Effective Go: Concurrency (https://go.dev/doc/effective_go#concurrency)"
+            context7_query: "Go goroutines channels select sync.WaitGroup mutex race detector"
+      - id: "mod-05-sistemas-avanzados-go"
+        order: 5
+        title: "Arquitectura avanzada y rendimiento en Go"
+        level: "advanced"
+        concepts:
+          - id: "contexto-y-cancelacion-go"
+            title: "Paquete context: timeouts, cancelación y propagación"
+            level: "advanced"
+            prerequisites: ["goroutines-y-canales"]
+            recommended_practice_types: ["combined", "github_project"]
+            section_hint: "Package context (https://pkg.go.dev/context)"
+            context7_query: "Go context.WithTimeout context.WithCancelCause propagation best practices"
+          - id: "genericos-y-rendimiento-go"
+            title: "Genéricos, constraints y perfilado de rendimiento"
+            level: "advanced"
+            prerequisites: ["contexto-y-cancelacion-go"]
+            recommended_practice_types: ["algorithm", "github_project"]
+            section_hint: "Tutorial: Getting started with generics (https://go.dev/doc/tutorial/generics)"
+            context7_query: "Go generics type constraints cmp package benchmarking pprof"
+  python:
+    technology: "Python"
+    slug: "python"
+    adapter: "adapters/python.yaml"
+    context7_library: "python/cpython"
+    official_docs:
+      - title: "The Python Tutorial"
+        url: "https://docs.python.org/3/tutorial/"
+        level: "basic"
+      - title: "The Python Standard Library"
+        url: "https://docs.python.org/3/library/"
+        level: "intermediate"
+      - title: "The Python Language Reference"
+        url: "https://docs.python.org/3/reference/"
+        level: "advanced"
+    modules:
+      - id: "mod-01-fundamentos-python"
+        order: 1
+        title: "Fundamentos y estructuras básicas en Python"
+        level: "basic"
+        concepts:
+          - id: "entorno-python-y-sintaxis"
+            title: "Intérprete Python, entorno virtual y sintaxis esencial"
+            level: "basic"
+            prerequisites: []
+            recommended_practice_types: ["isolated"]
+            section_hint: "Python Tutorial: Using the Python Interpreter (https://docs.python.org/3/tutorial/interpreter.html)"
+            context7_query: "Python 3 interpreter venv syntax indentation basics"
+          - id: "tipos-basicos-y-colecciones-py"
+            title: "Tipos primitivos, listas, tuplas, diccionarios y sets"
+            level: "basic"
+            prerequisites: ["entorno-python-y-sintaxis"]
+            recommended_practice_types: ["isolated", "debug"]
+            section_hint: "Python Tutorial: Data Structures (https://docs.python.org/3/tutorial/datastructures.html)"
+            context7_query: "Python list tuple dict set mutability slicing operations"
+          - id: "control-de-flujo-python"
+            title: "Condicionales, bucles for/while e iteración idiomática"
+            level: "basic"
+            prerequisites: ["tipos-basicos-y-colecciones-py"]
+            recommended_practice_types: ["isolated", "combined", "algorithm"]
+            section_hint: "Python Tutorial: More Control Flow Tools (https://docs.python.org/3/tutorial/controlflow.html)"
+            context7_query: "Python control flow enumerate zip match case"
+      - id: "mod-02-funciones-y-errores-python"
+        order: 2
+        title: "Funciones, excepciones y archivos en Python"
+        level: "basic"
+        concepts:
+          - id: "funciones-y-alcance-py"
+            title: "Funciones, argumentos por defecto, *args/**kwargs y ámbito"
+            level: "basic"
+            prerequisites: ["control-de-flujo-python"]
+            recommended_practice_types: ["isolated", "combined", "debug"]
+            section_hint: "Python Tutorial: Defining Functions (https://docs.python.org/3/tutorial/controlflow.html#defining-functions)"
+            context7_query: "Python functions default mutable arguments args kwargs LEGB scope"
+          - id: "excepciones-y-context-managers"
+            title: "Manejo de excepciones y gestores de contexto (with)"
+            level: "basic"
+            prerequisites: ["funciones-y-alcance-py"]
+            recommended_practice_types: ["combined", "debug"]
+            section_hint: "Python Tutorial: Errors and Exceptions (https://docs.python.org/3/tutorial/errors.html)"
+            context7_query: "Python try except else finally raise custom exceptions with statement"
+          - id: "modulos-y-archivos-py"
+            title: "Módulos, pathlib y lectura/escritura segura de archivos"
+            level: "basic"
+            prerequisites: ["excepciones-y-context-managers"]
+            recommended_practice_types: ["combined", "local_project"]
+            section_hint: "Library Reference: pathlib & Modules (https://docs.python.org/3/library/pathlib.html)"
+            context7_query: "Python pathlib Path read_text json modules imports"
+      - id: "mod-03-diseno-y-testing-python"
+        order: 3
+        title: "Diseño orientado a objetos, generadores y pruebas"
+        level: "intermediate"
+        concepts:
+          - id: "clases-y-dataclasses-py"
+            title: "Clases, dataclasses y protocolos de modelo de datos"
+            level: "intermediate"
+            prerequisites: ["modulos-y-archivos-py"]
+            recommended_practice_types: ["isolated", "combined"]
+            section_hint: "Library Reference: dataclasses (https://docs.python.org/3/library/dataclasses.html)"
+            context7_query: "Python dataclasses slots frozen dunder methods Protocol"
+          - id: "comprensiones-y-generadores"
+            title: "Comprensiones, iteradores y generadores con yield"
+            level: "intermediate"
+            prerequisites: ["clases-y-dataclasses-py"]
+            recommended_practice_types: ["combined", "algorithm"]
+            section_hint: "Functional Programming HOWTO (https://docs.python.org/3/howto/functional.html)"
+            context7_query: "Python generators yield itertools memory efficient iteration"
+          - id: "tipado-estatico-y-unittest-py"
+            title: "Type hints modernos y pruebas automatizadas con unittest"
+            level: "intermediate"
+            prerequisites: ["comprensiones-y-generadores"]
+            recommended_practice_types: ["combined", "github_project"]
+            section_hint: "Library Reference: typing y unittest (https://docs.python.org/3/library/unittest.html)"
+            context7_query: "Python modern typing union syntax PEP 604 unittest TestCase mocking"
+      - id: "mod-04-patrones-python"
+        order: 4
+        title: "Patrones funcionales y metaprogramación limpia"
+        level: "intermediate"
+        concepts:
+          - id: "decoradores-y-closures-py"
+            title: "Closures, decoradores con functools.wraps y funciones de orden superior"
+            level: "intermediate"
+            prerequisites: ["tipado-estatico-y-unittest-py"]
+            recommended_practice_types: ["isolated", "debug", "github_project"]
+            section_hint: "Library Reference: functools (https://docs.python.org/3/library/functools.html)"
+            context7_query: "Python decorators functools.wraps closures ParamSpec"
+      - id: "mod-05-concurrencia-y-paquetes-python"
+        order: 5
+        title: "Concurrencia moderna y empaquetado profesional"
+        level: "advanced"
+        concepts:
+          - id: "asyncio-y-concurrencia-py"
+            title: "Programación asíncrona con asyncio, TaskGroup y concurrencia"
+            level: "advanced"
+            prerequisites: ["decoradores-y-closures-py"]
+            recommended_practice_types: ["combined", "github_project"]
+            section_hint: "Library Reference: asyncio (https://docs.python.org/3/library/asyncio.html)"
+            context7_query: "Python asyncio TaskGroup async await concurrent.futures"
+          - id: "empaquetado-y-rendimiento-py"
+            title: "Arquitectura de paquetes (pyproject.toml) y perfilado"
+            level: "advanced"
+            prerequisites: ["asyncio-y-concurrencia-py"]
+            recommended_practice_types: ["github_project"]
+            section_hint: "Python Packaging User Guide (https://packaging.python.org/en/latest/)"
+            context7_query: "Python pyproject.toml packaging cProfile timeit performance"
+  typescript:
+    technology: "TypeScript"
+    slug: "typescript"
+    adapter: "adapters/typescript.yaml"
+    context7_library: "microsoft/typescript"
+    official_docs:
+      - title: "TypeScript for New Programmers & Everyday Types"
+        url: "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+        level: "basic"
+      - title: "TypeScript Handbook — Narrowing & Generics"
+        url: "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+        level: "intermediate"
+      - title: "Type Manipulation & TSConfig Reference"
+        url: "https://www.typescriptlang.org/docs/handbook/2/types-from-types.html"
+        level: "advanced"
+    modules:
+      - id: "mod-01-fundamentos-ts"
+        order: 1
+        title: "Fundamentos y sistema de tipos básico en TypeScript"
+        level: "basic"
+        concepts:
+          - id: "entorno-tsconfig-y-tipos-basicos"
+            title: "Configuración strict (tsconfig.json) y tipos primitivos"
+            level: "basic"
+            prerequisites: []
+            recommended_practice_types: ["isolated"]
+            section_hint: "Handbook: The Basics & Everyday Types (https://www.typescriptlang.org/docs/handbook/2/basic-types.html)"
+            context7_query: "TypeScript tsconfig strict mode primitive types inference"
+          - id: "objetos-interfaces-y-alias-ts"
+            title: "Tipos de objeto, interface, type alias y propiedades opcionales"
+            level: "basic"
+            prerequisites: ["entorno-tsconfig-y-tipos-basicos"]
+            recommended_practice_types: ["isolated", "debug"]
+            section_hint: "Handbook: Object Types (https://www.typescriptlang.org/docs/handbook/2/objects.html)"
+            context7_query: "TypeScript interface vs type alias readonly optional properties"
+          - id: "funciones-y-narrowing-ts"
+            title: "Funciones tipadas, uniones y type narrowing seguro"
+            level: "basic"
+            prerequisites: ["objetos-interfaces-y-alias-ts"]
+            recommended_practice_types: ["isolated", "combined", "debug"]
+            section_hint: "Handbook: Narrowing (https://www.typescriptlang.org/docs/handbook/2/narrowing.html)"
+            context7_query: "TypeScript union types discriminated unions narrowing typeof in"
+      - id: "mod-02-colecciones-y-errores-ts"
+        order: 2
+        title: "Colecciones, módulos y clases en TypeScript"
+        level: "basic"
+        concepts:
+          - id: "arrays-tuplas-y-uniones-ts"
+            title: "Arrays tipados, tuplas, readonly y literales"
+            level: "basic"
+            prerequisites: ["funciones-y-narrowing-ts"]
+            recommended_practice_types: ["combined", "algorithm"]
+            section_hint: "Handbook: Everyday Types & Tuples (https://www.typescriptlang.org/docs/handbook/2/objects.html#tuple-types)"
+            context7_query: "TypeScript tuple types literal types as const satisfies"
+          - id: "manejo-errores-y-modulos-ts"
+            title: "Módulos ES, tipo unknown en catch y resultados tipados"
+            level: "basic"
+            prerequisites: ["arrays-tuplas-y-uniones-ts"]
+            recommended_practice_types: ["combined", "debug"]
+            section_hint: "Handbook: Modules (https://www.typescriptlang.org/docs/handbook/2/modules.html)"
+            context7_query: "TypeScript ES modules unknown in catch blocks error narrowing"
+          - id: "clases-y-modificadores-ts"
+            title: "Clases, modificadores de acceso e implementación de interfaces"
+            level: "basic"
+            prerequisites: ["manejo-errores-y-modulos-ts"]
+            recommended_practice_types: ["combined", "local_project"]
+            section_hint: "Handbook: Classes (https://www.typescriptlang.org/docs/handbook/2/classes.html)"
+            context7_query: "TypeScript classes private protected implements constructor"
+      - id: "mod-03-tipos-intermedios-ts"
+        order: 3
+        title: "Genéricos, utilidad de tipos y asincronía tipada"
+        level: "intermediate"
+        concepts:
+          - id: "genericos-y-restricciones-ts"
+            title: "Genéricos, constraints (extends) y keyof"
+            level: "intermediate"
+            prerequisites: ["clases-y-modificadores-ts"]
+            recommended_practice_types: ["isolated", "combined"]
+            section_hint: "Handbook: Generics (https://www.typescriptlang.org/docs/handbook/2/generics.html)"
+            context7_query: "TypeScript generics constraints extends keyof indexed access"
+          - id: "utility-types-y-mapped-types"
+            title: "Utility types (Partial, Pick, Omit, Record) y mapped types"
+            level: "intermediate"
+            prerequisites: ["genericos-y-restricciones-ts"]
+            recommended_practice_types: ["combined", "debug"]
+            section_hint: "Reference: Utility Types (https://www.typescriptlang.org/docs/handbook/utility-types.html)"
+            context7_query: "TypeScript Utility Types Partial Required Pick Omit Record mapped types"
+          - id: "asincronia-promises-async-ts"
+            title: "Promises tipadas, async/await y manejo de errores asíncronos"
+            level: "intermediate"
+            prerequisites: ["utility-types-y-mapped-types"]
+            recommended_practice_types: ["combined", "debug"]
+            section_hint: "Handbook: Async Functions & Promises (https://www.typescriptlang.org/docs/handbook/2/everyday-types.html)"
+            context7_query: "TypeScript Promise Awaited async await AbortSignal error handling"
+      - id: "mod-04-testing-y-arquitectura-ts"
+        order: 4
+        title: "Contratos, validación en frontera y testing"
+        level: "intermediate"
+        concepts:
+          - id: "testing-y-contratos-api-ts"
+            title: "Type guards personalizados, validación de fronteras y pruebas"
+            level: "intermediate"
+            prerequisites: ["asincronia-promises-async-ts"]
+            recommended_practice_types: ["combined", "github_project"]
+            section_hint: "Handbook: Type Predicates (https://www.typescriptlang.org/docs/handbook/2/narrowing.html#using-type-predicates)"
+            context7_query: "TypeScript custom type predicates assertion functions testing"
+      - id: "mod-05-sistema-tipos-avanzado-ts"
+        order: 5
+        title: "Sistema de tipos avanzado y diseño de librerías"
+        level: "advanced"
+        concepts:
+          - id: "tipos-condicionales-e-inferencia"
+            title: "Tipos condicionales, infer y template literal types"
+            level: "advanced"
+            prerequisites: ["testing-y-contratos-api-ts"]
+            recommended_practice_types: ["algorithm", "github_project"]
+            section_hint: "Handbook: Conditional & Template Literal Types (https://www.typescriptlang.org/docs/handbook/2/conditional-types.html)"
+            context7_query: "TypeScript conditional types infer keyword template literal types"
+          - id: "diseno-paquetes-y-strict-ts"
+            title: "Declaraciones (.d.ts), arquitectura modular y compilación estricta"
+            level: "advanced"
+            prerequisites: ["tipos-condicionales-e-inferencia"]
+            recommended_practice_types: ["github_project"]
+            section_hint: "Declaration Reference & Module Resolution (https://www.typescriptlang.org/docs/handbook/modules/theory.html)"
+            context7_query: "TypeScript declaration files moduleResolution NodeNext exactOptionalPropertyTypes"
+  rust:
+    technology: "Rust"
+    slug: "rust"
+    adapter: "adapters/rust.yaml"
+    context7_library: "rust-lang/rust"
+    official_docs:
+      - title: "The Rust Programming Language (Ch. 1-6)"
+        url: "https://doc.rust-lang.org/book/"
+        level: "basic"
+      - title: "The Rust Programming Language (Ch. 7-12)"
+        url: "https://doc.rust-lang.org/book/ch07-00-managing-growing-projects-with-packages-crates-and-modules.html"
+        level: "intermediate"
+      - title: "The Rust Programming Language (Ch. 13-19) & Rustonomicon"
+        url: "https://doc.rust-lang.org/book/ch13-00-functional-features.html"
+        level: "advanced"
+    modules:
+      - id: "mod-01-fundamentos-rust"
+        order: 1
+        title: "Cargo, inmutabilidad y control de flujo en Rust"
+        level: "basic"
+        concepts:
+          - id: "cargo-y-variables-rust"
+            title: "Cargo, crates, variables inmutables (let/mut) y shadowing"
+            level: "basic"
+            prerequisites: []
+            recommended_practice_types: ["isolated"]
+            section_hint: "The Rust Book: Cap. 1-3.1 Variables and Mutability (https://doc.rust-lang.org/book/ch03-01-variables-and-mutability.html)"
+            context7_query: "Rust cargo new test variables mutability shadowing constants"
+          - id: "tipos-basicos-y-control-flujo-rust"
+            title: "Tipos escalares, compuestos y control de flujo como expresión"
+            level: "basic"
+            prerequisites: ["cargo-y-variables-rust"]
+            recommended_practice_types: ["isolated", "debug"]
+            section_hint: "The Rust Book: Cap. 3.2 y 3.5 Data Types & Control Flow (https://doc.rust-lang.org/book/ch03-02-data-types.html)"
+            context7_query: "Rust scalar types tuples arrays if expression loop while for"
+          - id: "funciones-y-expresiones-rust"
+            title: "Funciones, sentencias vs expresiones y retornos explícitos"
+            level: "basic"
+            prerequisites: ["tipos-basicos-y-control-flujo-rust"]
+            recommended_practice_types: ["isolated", "combined"]
+            section_hint: "The Rust Book: Cap. 3.3 Functions (https://doc.rust-lang.org/book/ch03-03-how-functions-work.html)"
+            context7_query: "Rust functions statements vs expressions return types"
+      - id: "mod-02-ownership-y-structs-rust"
+        order: 2
+        title: "Ownership, borrowing y modelado de datos en Rust"
+        level: "basic"
+        concepts:
+          - id: "ownership-y-borrowing-rust"
+            title: "Ownership, referencias inmutables/mutables y slices"
+            level: "basic"
+            prerequisites: ["funciones-y-expresiones-rust"]
+            recommended_practice_types: ["isolated", "combined", "debug"]
+            section_hint: "The Rust Book: Cap. 4 Understanding Ownership (https://doc.rust-lang.org/book/ch04-00-understanding-ownership.html)"
+            context7_query: "Rust ownership move semantics borrowing mutable references slices"
+          - id: "structs-y-metodos-rust"
+            title: "Structs, bloques impl y funciones asociadas"
+            level: "basic"
+            prerequisites: ["ownership-y-borrowing-rust"]
+            recommended_practice_types: ["combined", "debug"]
+            section_hint: "The Rust Book: Cap. 5 Using Structs (https://doc.rust-lang.org/book/ch05-00-structs.html)"
+            context7_query: "Rust structs impl methods self &self &mut self Debug derive"
+          - id: "enums-y-pattern-matching-rust"
+            title: "Enums algebraicos, Option, match exhaustivo e if let"
+            level: "basic"
+            prerequisites: ["structs-y-metodos-rust"]
+            recommended_practice_types: ["combined", "local_project"]
+            section_hint: "The Rust Book: Cap. 6 Enums and Pattern Matching (https://doc.rust-lang.org/book/ch06-00-enums.html)"
+            context7_query: "Rust enums Option match exhaustiveness if let let else"
+      - id: "mod-03-errores-colecciones-rust"
+        order: 3
+        title: "Colecciones, manejo de errores y traits"
+        level: "intermediate"
+        concepts:
+          - id: "colecciones-y-strings-rust"
+            title: "Vec, String/&str y HashMap con entradas seguras"
+            level: "intermediate"
+            prerequisites: ["enums-y-pattern-matching-rust"]
+            recommended_practice_types: ["combined", "algorithm"]
+            section_hint: "The Rust Book: Cap. 8 Common Collections (https://doc.rust-lang.org/book/ch08-00-common-collections.html)"
+            context7_query: "Rust Vec String vs str HashMap entry API"
+          - id: "result-option-y-errores-rust"
+            title: "Manejo de errores con Result, operador ? y tipos propios"
+            level: "intermediate"
+            prerequisites: ["colecciones-y-strings-rust"]
+            recommended_practice_types: ["combined", "debug"]
+            section_hint: "The Rust Book: Cap. 9 Error Handling (https://doc.rust-lang.org/book/ch09-00-error-handling.html)"
+            context7_query: "Rust Result question mark operator Display Error trait From"
+          - id: "traits-y-genericos-rust"
+            title: "Genéricos, traits, trait bounds y cláusulas where"
+            level: "intermediate"
+            prerequisites: ["result-option-y-errores-rust"]
+            recommended_practice_types: ["isolated", "combined"]
+            section_hint: "The Rust Book: Cap. 10.1-10.2 Generic Types and Traits (https://doc.rust-lang.org/book/ch10-00-generics.html)"
+            context7_query: "Rust generics traits trait bounds impl Trait where clauses"
+      - id: "mod-04-lifetimes-y-testing-rust"
+        order: 4
+        title: "Lifetimes y pruebas automatizadas en Rust"
+        level: "intermediate"
+        concepts:
+          - id: "lifetimes-y-testing-rust"
+            title: "Anotaciones de lifetime, reglas de elisión y pruebas con cargo test"
+            level: "intermediate"
+            prerequisites: ["traits-y-genericos-rust"]
+            recommended_practice_types: ["combined", "debug", "github_project"]
+            section_hint: "The Rust Book: Cap. 10.3 y Cap. 11 Lifetimes & Testing (https://doc.rust-lang.org/book/ch10-03-lifetime-syntax.html)"
+            context7_query: "Rust lifetimes elision rules cfg test integration tests"
+      - id: "mod-05-concurrencia-avanzada-rust"
+        order: 5
+        title: "Abstracciones sin costo y concurrencia segura"
+        level: "advanced"
+        concepts:
+          - id: "iteradores-closures-y-smart-pointers"
+            title: "Iteradores, closures (Fn/FnMut/FnOnce) y Box/Rc/RefCell"
+            level: "advanced"
+            prerequisites: ["lifetimes-y-testing-rust"]
+            recommended_practice_types: ["algorithm", "github_project"]
+            section_hint: "The Rust Book: Cap. 13 y Cap. 15 Iterators & Smart Pointers (https://doc.rust-lang.org/book/ch15-00-smart-pointers.html)"
+            context7_query: "Rust iterators closures Fn traits Box Rc RefCell interior mutability"
+          - id: "concurrencia-segura-y-async-rust"
+            title: "Concurrencia sin data races (Send/Sync, Arc, Mutex, canales)"
+            level: "advanced"
+            prerequisites: ["iteradores-closures-y-smart-pointers"]
+            recommended_practice_types: ["github_project"]
+            section_hint: "The Rust Book: Cap. 16 Fearless Concurrency (https://doc.rust-lang.org/book/ch16-00-concurrency.html)"
+            context7_query: "Rust Send Sync Arc Mutex mpsc threads fearless concurrency"

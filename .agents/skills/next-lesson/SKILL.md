@@ -26,7 +26,7 @@ Deliver the daily theory block in **Spanish (warm, structured professor tone)** 
 1. Read `track.yaml` at the repository root.
    - If `technology` or `technology_slug` is empty, stop immediately and ask the student in Spanish to run `/init-engine` first.
 2. Verify `.ai_kb/syllabus.json` exists.
-   - If missing, stop immediately and tell the student in Spanish to add chapters to `libros_raw/` and run `/ingest-books` first.
+   - If missing, stop immediately and tell the student in Spanish to run `/ingest-books` first (either after placing chapters in `libros_raw/` in `books` mode, or directly from `official_sources.yaml` + Context7 in `official_only` mode).
 3. Ensure `state/progreso.json` exists deterministically:
    ```bash
    python3 scripts/update_mastery.py init --if-missing --json
@@ -78,7 +78,7 @@ Deliver the daily theory block in **Spanish (warm, structured professor tone)** 
   - `> [!example] Ejemplo práctico comentado` — A short, crystal-clear runnable-style example with line-by-line takeaways.
   - `> [!warning] Trampas comunes` — High-signal pitfalls from `.ai_kb/conceptos/<concept_id>.md`.
   - `> [!info] Nota de versión (<target_version>)` — Include whenever `context7_errata` or modern version notes apply.
-  - `> [!note] Lecturas recomendadas` — Focused references to the book chapter/section (`<book> / <chapter> — <section_hint>`) and official documentation URL(s) (never dump verbatim book paragraphs).
+  - `> [!note] Lecturas recomendadas` — Focused references to the book chapter/section or official source (`<book> / <chapter> — <section_hint>`) and official documentation URL(s) from `adapters/<slug>.yaml` / `official_sources.yaml` (never dump verbatim book paragraphs).
   - `> [!question] Preguntas para reflexionar` — 2–3 brief self-check prompts.
 
 ### 4. Register Lesson Start Deterministically

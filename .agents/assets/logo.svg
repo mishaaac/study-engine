@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Study Engine">
+  <rect width="64" height="64" rx="14" fill="#0f172a"/>
+  <path d="M14 20c0-2.2 1.8-4 4-4h12c2.2 0 4 1.8 4 4v26c-2.5-1.6-5.5-2.4-9-2.4H18c-2.2 0-4-1.8-4-4V20z" fill="#38bdf8"/>
+  <path d="M50 20c0-2.2-1.8-4-4-4H34c-2.2 0-4 1.8-4 4v26c2.5-1.6 5.5-2.4 9-2.4h7c2.2 0 4-1.8 4-4V20z" fill="#22c55e"/>
+  <circle cx="32" cy="14" r="4" fill="#facc15"/>
+</svg>

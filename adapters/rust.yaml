@@ -1,0 +1,11 @@
+schema_version: 1
+language: "Rust"
+slug: "rust"
+file_extension: ".rs"
+version_cmd: "rustc --version"
+test_cmd: "cargo test"
+format_cmd: "cargo fmt -- --check"
+lint_cmd: "cargo clippy --no-deps"
+optional_lint_cmd: "cargo clippy --all-targets -- -D warnings"
+context7_library: "rust-lang/rust"
+official_docs_url: "https://doc.rust-lang.org/book/"

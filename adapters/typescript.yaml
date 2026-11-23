@@ -1,0 +1,11 @@
+schema_version: 1
+language: "TypeScript"
+slug: "typescript"
+file_extension: ".ts"
+version_cmd: "node --version"
+test_cmd: "npm test"
+format_cmd: "prettier --check ."
+lint_cmd: "tsc --noEmit"
+optional_lint_cmd: "eslint ."
+context7_library: "microsoft/typescript"
+official_docs_url: "https://www.typescriptlang.org/docs/"

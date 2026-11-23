@@ -1,0 +1,11 @@
+schema_version: 1
+language: "Go"
+slug: "go"
+file_extension: ".go"
+version_cmd: "go version"
+test_cmd: "go test ./..."
+format_cmd: "gofmt -l ."
+lint_cmd: "go vet ./..."
+optional_lint_cmd: "golangci-lint run"
+context7_library: "golang/go"
+official_docs_url: "https://go.dev/doc/"
