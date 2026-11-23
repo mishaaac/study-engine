@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "current_level": "basic",
+  "active_concept": null,
+  "unlocked_concepts": [],
+  "streak": {
+    "current_days": 0,
+    "best_days": 0,
+    "last_study_date": null
+  },
+  "concepts": {},
+  "projects": [],
+  "daily_session": {
+    "date": null,
+    "concepts_practiced": [],
+    "concepts_mastered_today": [],
+    "exercises_completed_today": 0,
+    "summary_es": "",
+    "next_step_es": "Configura tu track con /init-engine, ingesta tus libros con /ingest-books y comienza tu primera lección con /next-lesson."
+  }
+}

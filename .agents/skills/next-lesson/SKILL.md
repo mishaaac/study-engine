@@ -1,0 +1,115 @@
+---
+name: next-lesson
+description: >-
+  Deterministically select the active or next eligible concept via
+  scripts/update_mastery.py, generate a Spanish Obsidian theory block in
+  vault/01-Bloques-Teoricos/ (YAML Properties, native Obsidian Callouts,
+  recommended readings, and zero concept leakage), and administer the mandatory
+  written quiz before coding. Use when the user invokes /next-lesson.
+---
+
+# Next Lesson Skill (`/next-lesson`)
+
+Deliver the daily theory block in **Spanish (warm, structured professor tone)** inside the student's Obsidian vault and administer the **mandatory written conceptual quiz** before unlocking code practice.
+
+## Non-Negotiable Rules
+- **Spanish for the student:** All conversation, the theory note in `vault/01-Bloques-Teoricos/`, written quiz questions, feedback, and analogies must be in **Spanish**, keeping standard English programming terminology where translating introduces ambiguity (*slice*, *closure*, *goroutine*, *struct*, *trait*, etc.).
+- **Zero concept leakage:** Every explanation, code example, and written quiz question MUST strictly rely only on the active concept plus `unlocked_concepts` from `state/progreso.json`. Never require or introduce future concepts.
+- **Deterministic state only:** Never hand-edit `state/progreso.json`. Always use `scripts/update_mastery.py` for selection, lesson registration, and recording quiz results.
+- **Strict workspace boundaries:** Never read `libros_raw/` directly during `/next-lesson` (use `.ai_kb/syllabus.json` and `.ai_kb/conceptos/<id>.md`), and never write inside `practica/` or `libros_raw/`.
+- **Obsidian Markdown-first:** Use only standard Markdown, YAML Properties (`docs/02-SCHEMAS.md` Section 7), and native Obsidian Callouts — zero community plugins.
+- **Phase 2 scope:** Do not create Phase 3 files (`state/error_patterns.json`, `vault/00-Mapa-Ruta.canvas`, `scripts/srs.py`).
+
+## Steps
+
+### 1. Pre-Flight Validation & Deterministic Concept Selection
+1. Read `track.yaml` at the repository root.
+   - If `technology` or `technology_slug` is empty, stop immediately and ask the student in Spanish to run `/init-engine` first.
+2. Verify `.ai_kb/syllabus.json` exists.
+   - If missing, stop immediately and tell the student in Spanish to add chapters to `libros_raw/` and run `/ingest-books` first.
+3. Ensure `state/progreso.json` exists deterministically:
+   ```bash
+   python3 scripts/update_mastery.py init --if-missing --json
+   ```
+4. Select the active or next eligible concept deterministically:
+   ```bash
+   python3 scripts/update_mastery.py select-next --json
+   ```
+5. Inspect the JSON output carefully:
+   - **If `all_concepts_mastered == true`:** Congratulate the student in Spanish, summarize their unlocked concepts, and recommend running `/end-day` or adding new chapters/books via `/ingest-books`. Stop.
+   - **If `already_started == true` and `theory_file_exists == true` and `written_quiz_passed == true`:**
+     - Inform the student in Spanish that they already completed the theory block and passed the written quiz for `<concept_id>`.
+     - Link their existing theory note (`<theory_file>`) and invite them to run `/create-practice` (or ask if they want a quick conceptual refresher). Stop.
+   - **If `already_started == true` and `theory_file_exists == true` and `written_quiz_passed == false`:**
+     - Do **not** overwrite their existing theory note unless they explicitly ask to regenerate it.
+     - Read their existing `<theory_file>` and `.ai_kb/conceptos/<concept_id>.md`, link `<theory_file>`, and jump directly to **Step 5 (Mandatory Written Quiz)**.
+
+### 2. Load Distilled Knowledge & Targeted Context7 Verification
+1. Read `.ai_kb/conceptos/<concept_id>.md` (the distilled private knowledge sheet from Phase 1) and review `unlocked_concepts` and `current_level` returned by `select-next`.
+2. **Targeted Context7 check (optional, max 1–2 calls):**
+   - Only when `target_version` in `track.yaml` is non-empty AND the concept sheet mentions version-sensitive APIs or needs an authoritative official doc link for `target_version`, query Context7 MCP (`resolve-library-id` + `query-docs`) for concise up-to-date verification.
+   - If Context7 MCP is unavailable or the concept is timeless basics, continue smoothly without failing.
+
+### 3. Write the Obsidian Theory Block (`vault/01-Bloques-Teoricos/<NN>-<concept_id>.md`)
+- Use `write_file` on the exact `theory_file` path returned by `select-next` (note: `write_file` creates `vault/01-Bloques-Teoricos/` automatically if it does not exist yet).
+- Open strictly with the frozen YAML Properties frontmatter from `docs/02-SCHEMAS.md` Section 7:
+  ```markdown
+  ---
+  concept_id: "<concept_id>"
+  title: "<título en español>"
+  level: "<basic|intermediate|advanced>"
+  status: "in_progress"
+  mastery: 0
+  book_sources:
+    - "<book>/<chapter>"
+  last_practiced: null
+  tags:
+    - "bloque-teorico"
+    - "nivel/<level>"
+  ---
+  ```
+- Structure the Markdown body in warm, human, progressive **Spanish (professor tone)** — avoid encyclopedic walls of text:
+  - `# <título en español>`
+  - `> [!abstract] Objetivo del bloque` — What the student will learn and why it matters in real code.
+  - `> [!tip] Modelo mental y analogía` — Practical, memorable analogy.
+  - **Explicación paso a paso** — Clear, bite-sized sections with minimal, focused code examples that use **exclusively `active_concept` + `unlocked_concepts`**.
+  - `> [!example] Ejemplo práctico comentado` — A short, crystal-clear runnable-style example with line-by-line takeaways.
+  - `> [!warning] Trampas comunes` — High-signal pitfalls from `.ai_kb/conceptos/<concept_id>.md`.
+  - `> [!info] Nota de versión (<target_version>)` — Include whenever `context7_errata` or modern version notes apply.
+  - `> [!note] Lecturas recomendadas` — Focused references to the book chapter/section (`<book> / <chapter> — <section_hint>`) and official documentation URL(s) (never dump verbatim book paragraphs).
+  - `> [!question] Preguntas para reflexionar` — 2–3 brief self-check prompts.
+
+### 4. Register Lesson Start Deterministically
+Run:
+```bash
+python3 scripts/update_mastery.py start-lesson \
+  --concept "<concept_id>" \
+  --theory-file "<theory_file>" \
+  --json
+```
+Verify `ok == true`.
+
+### 5. Present Lesson & Run the Mandatory Written Quiz
+1. Present a concise, encouraging Spanish introduction to the lesson with a clickable link to open `<theory_file>` in Obsidian (remind them to read the note calmly first if they prefer).
+2. Immediately deliver the **Test escrito obligatorio** directly in the chat:
+   - **3 to 4 short, high-signal questions in Spanish** covering:
+     1. Mental model / "explain in your own words".
+     2. Predict/trace behavior of a tiny snippet strictly using `active_concept + unlocked_concepts`.
+     3. Spot a common pitfall or choose the right idiom for `target_version`.
+   - Remind the student clearly: this written quiz is mandatory before unlocking `/create-practice` (no coding in `practica/` yet).
+3. Wait for the student's answers.
+
+### 6. Evaluate Written Quiz & Persist Outcome
+When the student responds:
+1. Review each answer warmly and specifically in Spanish (celebrate correct intuition, gently clarify any gap with a concrete example or analogy).
+2. Apply clear mastery criteria for the written quiz:
+   - **Passed:** The student demonstrates solid conceptual understanding on at least ~75% of the questions (e.g., 3/4 or 2/3 core questions) with **no** critical misconception left unresolved.
+   - **Not yet passed:** Clarify the exact misconception and ask 1–2 targeted follow-up questions on the missed concept(s).
+3. Record the result deterministically:
+   ```bash
+   python3 scripts/update_mastery.py record-quiz \
+     --concept "<concept_id>" \
+     --passed <true|false> \
+     --json
+   ```
+4. **If passed:** Congratulate the student concisely in Spanish, confirm that `written_quiz_passed` is now `true` in `state/progreso.json`, and invite them to run `/create-practice` to move into hands-on coding.

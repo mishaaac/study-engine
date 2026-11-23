@@ -1,0 +1,126 @@
+---
+name: create-practice
+description: >-
+  Select a practice modality, orchestrate the exercise-generator <->
+  readme-validator loop (strict cap of 2 rounds, zero concept leakage beyond
+  active_concept + unlocked_concepts), and materialize brand-new exercises into
+  practica/ exclusively through the create-only scripts/scaffold_practice.py
+  without weakening the anti-cheat hook. Use when the user invokes /create-practice.
+---
+
+# Create Practice Skill (`/create-practice`)
+
+Orchestrate practice creation with strict pedagogical calibration, an independent **Generator `<->` Validator** audit loop (max 2 rounds), and **anti-cheat-preserving create-only materialization** into `practica/`.
+
+## Non-Negotiable Rules
+- **Spanish for the student:** All conversation, modality options, `README.md`, and audit summaries must be in **Spanish** (professor tone).
+- **Mandatory written quiz gate:** Never create a practice unless `concepts[active_concept].written_quiz_passed == true` in `state/progreso.json`.
+- **Zero concept leakage:** Exercises (`README.md`, starter code, and tests) may ONLY rely on `active_concept + unlocked_concepts`.
+- **Strict 2-round cap:** Run at most **2 rounds** of `exercise-generator` `<->` `readme-validator`. Never loop infinitely and never materialize an exercise without `validator_report.approved == true`.
+- **Preserve anti-cheat guardrails:**
+  - **NEVER** call `write_file` or `edit_file` targeting `practica/` (physically blocked by `.agents/hooks.json` + `scripts/guard_workspace.py`).
+  - **NEVER** use shell redirection (`>`, `tee`, inline Python/Node, etc.) to write inside `practica/`.
+  - Materialize new exercises **exclusively** via `scripts/scaffold_practice.py` (which is strictly create-only, auto-creates the category folder such as `practica/01-ejercicios/` if missing, and hard-fails if the target exercise folder already exists).
+  - Stage temporary JSON manifests strictly inside git-ignored `.ai_kb/tmp/`.
+
+## Steps
+
+### 1. Validate Preconditions
+1. Read `track.yaml`, `.ai_kb/syllabus.json`, and `state/progreso.json`.
+2. Verify `track.yaml` is configured (`technology` non-empty) and `.ai_kb/syllabus.json` exists.
+3. Verify `state/progreso.json` has a non-null `active_concept`:
+   - If `active_concept` is `null`, stop and tell the student in Spanish to run `/next-lesson` first.
+4. Check `concepts[active_concept].written_quiz_passed`:
+   - If `false`, stop immediately and explain in Spanish that the mandatory written quiz in `/next-lesson` must be passed before generating a coding practice.
+5. Note `active_concept`, `current_level`, `unlocked_concepts`, `concepts[active_concept]`, and the concept's `recommended_practice_types` from `.ai_kb/syllabus.json`.
+
+### 2. Choose Practice Modality
+Available modalities:
+- `isolated` (`practica/01-ejercicios/`) — Focused practice on `active_concept` only.
+- `combined` (`practica/01-ejercicios/`) — Combines `active_concept` with previously mastered concepts in `unlocked_concepts` (**only valid when `len(unlocked_concepts) >= 1`**).
+- `debug` (`practica/01-ejercicios/`) — Diagnose and fix intentional bug(s) strictly within allowed concepts.
+- `algorithm` (`practica/02-algoritmos/`) — Focused algorithmic challenge strictly within allowed concepts.
+- `local_project` (`practica/03-proyectos-locales/`) — Small local mini-project integrating `unlocked_concepts + active_concept` (required once for `basic -> intermediate`).
+- `github_project` (`practica/04-proyectos-github/`) — Portfolio project for `intermediate`/`advanced` levels (required once for `intermediate -> advanced`).
+
+Selection rules:
+- If the student explicitly requested a modality in their message, validate that it is eligible (e.g., reject `combined` if `unlocked_concepts` is empty and suggest `isolated`).
+- Otherwise, determine the recommended default:
+  - If `len(unlocked_concepts) == 0`: recommend **`isolated`** (the only natural first modality).
+  - Otherwise: prefer the first eligible modality from `recommended_practice_types` (typically `isolated` if `exercises_passed == 0`, or `combined` / `algorithm` / `local_project` as progress grows).
+- Present the eligible options concisely in Spanish (putting the recommended option first via `ask_question` when multiple valid modalities exist, or confirm cleanly if only `isolated` / `debug` apply on Concept 1).
+
+### 3. Query Next Available Folder Slot (Read-Only)
+Run:
+```bash
+python3 scripts/scaffold_practice.py --next-slot --modality "<modality>" --json
+```
+Note `next_prefix`, `target_subdir`, and `existing_folders`.
+
+### 4. Generator `<->` Validator Loop (Strict Max 2 Rounds)
+
+#### Round 1
+1. Invoke `exercise-generator` via `invoke_subagent`:
+   - `TypeName`: `"exercise-generator"`
+   - `Role`: `"Exercise Generator (<concept_id> - R1)"`
+   - `Workspace`: `"inherit"`
+   - `Prompt`: Pass exact structured context:
+     - `concept_id`: `<active_concept>`
+     - `modality`: `<modality>`
+     - `target_subdir`: `<target_subdir>`
+     - `next_prefix`: `<next_prefix>`
+     - `existing_folders`: `<existing_folders>`
+     - `theory_file`: `<concepts[active_concept].theory_file>`
+     - `technology`, `technology_slug`, `target_version`, `current_level`, `unlocked_concepts`
+     - `round`: `1`
+   - Wait reactively for the subagent's strict JSON Practice Manifest.
+   - If `exercise-generator` or `readme-validator` is not registered in the active session, explain clearly in Spanish that Antigravity CLI needs a session reload to discover `.agents/agents/exercise-generator.md` and `.agents/agents/readme-validator.md`, and stop.
+2. Parse the returned JSON and save it to `.ai_kb/tmp/practice_manifest.json` using `write_file`.
+3. Invoke `readme-validator` via `invoke_subagent` (clean independent context!):
+   - `TypeName`: `"readme-validator"`
+   - `Role`: `"README Validator (<concept_id> - R1)"`
+   - `Workspace`: `"inherit"`
+   - `Prompt`: Provide `.ai_kb/tmp/practice_manifest.json`, `concept_id`, `modality`, and `<theory_file>`.
+   - Wait reactively for the strict JSON Validator Report.
+4. Parse the returned JSON and save it to `.ai_kb/tmp/validator_report.json` using `write_file`.
+5. Check `approved`:
+   - If `approved == true` -> **EXIT LOOP** with `rounds_used = 1` and jump to **Step 5**.
+   - If `approved == false` -> proceed to **Round 2 (final round)**.
+
+#### Round 2 (Hard Cap = 2)
+1. Send the Round 1 validator feedback (`blocking_issues_es`, `leaked_concepts`, `fix_instructions_for_generator`) to the `exercise-generator` subagent via `send_message` (or a fresh `invoke_subagent` including the Round 1 manifest path and Round 1 validator report path), instructing it to produce a corrected Practice Manifest JSON fixing EVERY blocking issue.
+2. Wait reactively, parse the revised JSON, and overwrite `.ai_kb/tmp/practice_manifest.json`.
+3. Invoke a fresh `readme-validator` via `invoke_subagent`:
+   - `TypeName`: `"readme-validator"`
+   - `Role`: `"README Validator (<concept_id> - R2)"`
+   - `Workspace`: `"inherit"`
+   - `Prompt`: Audit the revised `.ai_kb/tmp/practice_manifest.json` against all 4 criteria + integrity checks.
+4. Wait reactively, parse the Round 2 verdict, and overwrite `.ai_kb/tmp/validator_report.json`.
+5. Check Round 2 `approved`:
+   - If `approved == true` -> **EXIT LOOP** with `rounds_used = 2` and proceed to **Step 5**.
+   - If `approved == false` -> **HARD STOP (NEVER EXCEED 2 ROUNDS, NEVER MATERIALIZE UNAPPROVED PRACTICE):**
+     - Explain transparently in Spanish which validation criterion failed after 2 rounds (e.g., concept dependency mismatch or missing prerequisite).
+     - Suggest concrete next options (e.g., switch to a simpler `isolated` exercise or review the prerequisite concept). Stop cleanly.
+
+### 5. Deterministic Create-Only Materialization
+Run:
+```bash
+python3 scripts/scaffold_practice.py \
+  --manifest .ai_kb/tmp/practice_manifest.json \
+  --validator-report .ai_kb/tmp/validator_report.json \
+  --rounds <1|2> \
+  --json
+```
+- Verify `ok == true` and note `relative_dir` and `files_created`.
+- If `scaffold_practice.py` rejects the manifest (exit code 1), report the exact `error_es` transparently in Spanish without attempting any workaround.
+
+### 6. Sandbox Red-Phase Smoke Check (Read-Only)
+- Run the exercise's `test_command` once inside `<relative_dir>` via `run_command` (in standard Sandbox, strictly read-only) to confirm the starter template builds/parses cleanly and the automated tests fail as expected before the student implements their solution (red phase of TDD).
+- If the test harness itself has a broken syntax/tooling error, notify the student honestly in Spanish rather than editing `practica/`.
+
+### 7. Present the Practice to the Student (Spanish)
+Report concisely in Spanish (professor tone):
+- Clickable link to `<relative_dir>/README.md` and list of created starter/test files.
+- Modality selected and confirmation of the independent audit (`Rondas: <1|2>/2`, `0 conceptos fugados fuera de active_concept + unlocked_concepts`).
+- Exact command to run tests locally inside `<relative_dir>`.
+- Reminder that `practica/` is their hands-on coding zone (the agent will guide, not write their solution) and that once tests pass, they should run `/review-work`.
