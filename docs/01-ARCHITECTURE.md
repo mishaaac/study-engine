@@ -20,7 +20,7 @@ No se construye ninguna aplicación CLI ni interfaz TUI propia. **Antigravity CL
 ## 4. Reglas pedagógicas inquebrantables
 1. **Arranque siempre en nivel Básico:** No se realiza entrevista diagnóstica inicial. Todo track inicia en `basic`.
 2. **Cero fuga de conceptos:** Ningún ejercicio, código base ni test puede exigir características del lenguaje que no pertenezcan al tema actual o a la lista blanca `unlocked_concepts` en `state/progreso.json`.
-3. **Bloqueo físico anti-trampa:** `.agents/permissions.json` bloquea la escritura del agente dentro de `practica/` (solo lectura para guiar) y protege `libros_raw/` como solo lectura.
+3. **Bloqueo físico anti-trampa:** `.agents/hooks.json` (hook `PreToolUse` ejecutando `scripts/guard_workspace.py`) bloquea la escritura del agente dentro de `practica/` (solo lectura para guiar) y protege `libros_raw/` como solo lectura devolviendo `{"decision": "deny", "reason": "..."}`.
 4. **Progresión determinista:** Los niveles (`basic` -> `intermediate` -> `advanced`), la racha y el repaso espaciado (SRS) se calculan exclusivamente mediante scripts sobre `state/progreso.json`, nunca a criterio subjetivo del LLM.
 5. **Tono profesor:** Las lecciones en `vault/` se escriben de forma clara, humana y progresiva, con analogías prácticas y enlaces puntuales a capítulos del libro o documentación oficial, evitando bloques de texto enciclopédicos.
 6. **Práctica graduada:** Según el avance, el motor selecciona entre tests escritos obligatorios (antes de programar), ejercicios aislados, ejercicios combinados (con temas de `unlocked_concepts`), retos estilo LeetCode, debugging (`debug-kata`), proyectos locales y proyectos de portafolio para GitHub.
@@ -59,8 +59,7 @@ study_engine/
 ├── .agents/
 │   ├── skills/
 │   ├── agents/
-│   ├── hooks.json
-│   └── permissions.json
+│   └── hooks.json
 ├── adapters/
 ├── scripts/
 ├── libros_raw/

@@ -1,0 +1,23 @@
+# Copyright & private AI knowledge shield (keep directory placeholders)
+libros_raw/*
+!libros_raw/.gitkeep
+.ai_kb/*
+!.ai_kb/.gitkeep
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# OS & editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Obsidian local UI layout state
+vault/.obsidian/workspace.json
+vault/.obsidian/workspace-mobile.json

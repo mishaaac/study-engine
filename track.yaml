@@ -1,0 +1,14 @@
+# Study Engine — Track Configuration Template
+# Run /init-engine in Antigravity CLI to populate this file for your target technology.
+schema_version: 1
+technology: ""
+technology_slug: ""
+focus: ""
+target_version: ""
+source_mode: "books"          # "books" | "official_only"
+adapter: ""                   # Optional in Phases 0-2 (e.g., "adapters/go.yaml"), active in Phase 4
+initial_level: "basic"        # Immutable: every track always starts at basic
+created_at: ""
+languages:
+  student_facing: "es"
+  technical: "en"

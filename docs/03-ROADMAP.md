@@ -9,7 +9,7 @@ Regla de avance: ninguna fase se da por cerrada hasta pasar su prueba de fuego r
 
 **Archivos a crear:**
 - `AGENTS.md`: identidad del sistema, política español/inglés, arranque siempre en `basic` y tono profesor.
-- `.agents/permissions.json`: bloqueo físico anti-trampa (`deny` de escritura en `practica/`) y `libros_raw/` en solo lectura.
+- `.agents/hooks.json` + `scripts/guard_workspace.py`: bloqueo físico anti-trampa (`PreToolUse` con `{"decision": "deny", "reason": "..."}` sobre escritura en `practica/` y `libros_raw/`).
 - `.gitignore`: blindaje de copyright ignorando `libros_raw/*` y `.ai_kb/*` (manteniendo `.gitkeep`).
 - `track.yaml`: plantilla inicial vacía.
 - Carpetas base con `.gitkeep`: `libros_raw/`, `.ai_kb/`, `state/`, `vault/`, `practica/`, `adapters/`, `scripts/`.
@@ -19,7 +19,7 @@ Regla de avance: ninguna fase se da por cerrada hasta pasar su prueba de fuego r
 **Prueba de fuego:**
 1. Clonar `study_engine` a una carpeta de prueba (`study_engine_test`).
 2. Ejecutar `/doctor` y `/init-engine`.
-3. Pedir explícitamente a `agy` que escriba un archivo dentro de `practica/test.txt` y comprobar que el motor de permisos lo bloquea.
+3. Pedir explícitamente a `agy` que escriba un archivo dentro de `practica/test.txt` (y comprobar también `libros_raw/`) verificando que el hook `PreToolUse` (`.agents/hooks.json` + `scripts/guard_workspace.py`) lo bloquea con `deny`.
 
 ---
 
