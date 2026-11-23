@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Deterministic progress, mastery, unlocked_concepts, and level-up engine for Study Engine (Phase 2).
+"""Deterministic progress, mastery, unlocked_concepts, hints, Feynman, and level-up engine (Phases 2-3).
 
 Manages state/progreso.json strictly conforming to docs/02-SCHEMAS.md Section 4
 (schema_version: 1, strict UTF-8 JSON with zero comments, atomic writes).
 
 Subcommands:
-- init          : Create a clean GitHub-ready state/progreso.json template.
-- select-next   : Read-only deterministic selection of the active or next eligible concept.
-- start-lesson  : Register active_concept, theory_file, daily session, and streak.
-- record-quiz   : Record mandatory written quiz outcome and sync note frontmatter.
-- record-review : Record Sandbox test + senior review outcomes, projects, mastery, and level-up.
-- recalculate   : Recompute mastery, unlocked_concepts, and automatic level-up rules.
-- close-day     : Persist daily_session.summary_es and next_step_es before /end-day card render.
+- init           : Create a clean GitHub-ready state/progreso.json template.
+- select-next    : Read-only deterministic selection of the active or next eligible concept.
+- start-lesson   : Register active_concept, theory_file, daily session, and streak.
+- record-quiz    : Record mandatory written quiz outcome and sync note frontmatter.
+- record-hint    : Record graduated hint level (1..3), mastery impact, and SRS level-3 penalty.
+- record-review  : Record Sandbox test + senior review outcomes, SM-2 SRS, projects, and level-up.
+- record-feynman : Record Feynman test pass/fail for concepts, module, or level and check level-up.
+- recalculate    : Recompute mastery, unlocked_concepts, and automatic level-up rules.
+- close-day      : Persist daily_session.summary_es and next_step_es before /end-day card render.
 
 Uses only the Python standard library (Python 3.9+). Never touches libros_raw/ or practica/.
 """
@@ -27,6 +29,16 @@ import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from srs import (  # noqa: E402
+    apply_hint_level3_penalty,
+    apply_sm2_review,
+    hint_level_to_quality,
+)
 
 SCHEMA_VERSION = 1
 LEVEL_ORDER: dict[str, int] = {"basic": 0, "intermediate": 1, "advanced": 2}
@@ -455,7 +467,7 @@ def compute_level_progress(
     progress: dict[str, Any],
     syllabus: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Compute exact per-level mastery counts, percentages, and project gates."""
+    """Compute exact per-level mastery counts, Feynman gates, and project gates."""
     ordered = ordered_syllabus_concepts(syllabus)
     concepts_state = progress.get("concepts", {})
 
@@ -475,11 +487,21 @@ def compute_level_progress(
             if isinstance(concepts_state.get(cid), dict)
             and concepts_state[cid].get("status") == "mastered"
         )
+        feynman_passed = sum(
+            1
+            for cid in ids
+            if isinstance(concepts_state.get(cid), dict)
+            and concepts_state[cid].get("status") == "mastered"
+            and bool(concepts_state[cid].get("feynman_passed", False))
+        )
         pct = (mastered * 100) // total if total > 0 else 0
+        feynman_pct = (feynman_passed * 100) // total if total > 0 else 0
         levels_summary[lvl] = {
             "mastered": mastered,
             "total": total,
             "pct": pct,
+            "feynman_passed": feynman_passed,
+            "feynman_pct": feynman_pct,
         }
 
     projects = progress.get("projects", [])
@@ -505,31 +527,83 @@ def compute_level_progress(
         basic_stat["total"] > 0 and basic_stat["mastered"] * 100 >= 85 * basic_stat["total"]
     )
     basic_gate_project_met = local_completed >= 1
+    basic_gate_feynman_met = (
+        basic_stat["total"] > 0 and basic_stat["feynman_passed"] * 100 >= 85 * basic_stat["total"]
+    )
 
     inter_gate_pct_met = (
         inter_stat["total"] > 0 and inter_stat["mastered"] * 100 >= 85 * inter_stat["total"]
     )
     inter_gate_project_met = github_completed >= 1
+    inter_gate_feynman_met = (
+        inter_stat["total"] > 0 and inter_stat["feynman_passed"] * 100 >= 85 * inter_stat["total"]
+    )
+
+    # Identify modules whose concepts are all mastered yet still lack Feynman validation
+    feynman_pending_modules: list[dict[str, Any]] = []
+    if syllabus and isinstance(syllabus.get("modules"), list):
+        for mod in syllabus["modules"]:
+            if not isinstance(mod, dict):
+                continue
+            mod_cids = [str(c) for c in mod.get("concept_ids", []) if str(c).strip()]
+            if not mod_cids:
+                continue
+            all_mastered = all(
+                isinstance(concepts_state.get(cid), dict)
+                and concepts_state[cid].get("status") == "mastered"
+                for cid in mod_cids
+            )
+            any_missing_feynman = any(
+                not bool((concepts_state.get(cid) or {}).get("feynman_passed", False))
+                for cid in mod_cids
+            )
+            if all_mastered and any_missing_feynman:
+                feynman_pending_modules.append(
+                    {
+                        "module_id": str(mod.get("id", "")),
+                        "title": str(mod.get("title") or mod.get("id", "")),
+                        "level": str(mod.get("level", "basic")),
+                        "concept_ids": mod_cids,
+                    }
+                )
+
+    current_level = str(progress.get("current_level", "basic"))
+    if current_level == "basic":
+        feynman_required_for_levelup = (
+            basic_gate_pct_met and basic_gate_project_met and not basic_gate_feynman_met
+        )
+    elif current_level == "intermediate":
+        feynman_required_for_levelup = (
+            inter_gate_pct_met and inter_gate_project_met and not inter_gate_feynman_met
+        )
+    else:
+        feynman_required_for_levelup = False
 
     return {
         "levels": levels_summary,
         "local_projects_completed": local_completed,
         "github_projects_completed": github_completed,
         "total_syllabus_concepts": len(ordered),
+        "feynman_pending_modules": feynman_pending_modules,
+        "feynman_required_for_levelup": feynman_required_for_levelup,
         "gates": {
             "basic_to_intermediate": {
                 "pct_required": 85,
                 "pct_met": basic_gate_pct_met,
                 "local_projects_required": 1,
                 "project_met": basic_gate_project_met,
-                "ready": basic_gate_pct_met and basic_gate_project_met,
+                "feynman_pct_required": 85,
+                "feynman_met": basic_gate_feynman_met,
+                "ready": basic_gate_pct_met and basic_gate_project_met and basic_gate_feynman_met,
             },
             "intermediate_to_advanced": {
                 "pct_required": 85,
                 "pct_met": inter_gate_pct_met,
                 "github_projects_required": 1,
                 "project_met": inter_gate_project_met,
-                "ready": inter_gate_pct_met and inter_gate_project_met,
+                "feynman_pct_required": 85,
+                "feynman_met": inter_gate_feynman_met,
+                "ready": inter_gate_pct_met and inter_gate_project_met and inter_gate_feynman_met,
             },
         },
     }
@@ -540,7 +614,7 @@ def recalculate_progress(
     syllabus: dict[str, Any] | None,
     today: date,
 ) -> dict[str, Any]:
-    """Deterministically apply docs/02-SCHEMAS.md mastery, unlock, and level-up rules."""
+    """Deterministically apply docs/02-SCHEMAS.md mastery, unlock, SM-2 bootstrap, and level-up rules."""
     today_str = today.isoformat()
     previous_level = str(progress["current_level"])
     previous_unlocked = list(progress["unlocked_concepts"])
@@ -555,7 +629,7 @@ def recalculate_progress(
         quiz_ok = bool(entry.get("written_quiz_passed", False))
         ex_count = int(entry.get("exercises_passed", 0) or 0)
         senior_ok = bool(entry.get("senior_review_passed", False))
-        hint_level = max(0, int(entry.get("max_hint_level_used", 0) or 0))
+        hint_level = max(0, min(3, int(entry.get("max_hint_level_used", 0) or 0)))
         entry["max_hint_level_used"] = hint_level
 
         srs = entry.setdefault(
@@ -576,20 +650,24 @@ def recalculate_progress(
                 entry["mastery_score"] = 85
             else:
                 entry["mastery_score"] = 70
-                srs["interval_days"] = 1
 
             if not was_mastered:
                 newly_mastered.append(cid)
-                srs["repetitions"] = max(1, int(srs.get("repetitions", 0) or 0))
-                interval = 1 if hint_level >= 3 else max(1, int(srs.get("interval_days", 1) or 1))
-                srs["interval_days"] = interval
-                srs["next_review_date"] = (today + timedelta(days=interval)).isoformat()
+                entry["srs"] = apply_sm2_review(
+                    srs,
+                    quality=hint_level_to_quality(hint_level),
+                    today=today,
+                    force_interval_one=(hint_level >= 3),
+                )
                 if ds_is_today:
                     _append_unique(ds["concepts_mastered_today"], cid)
-            elif hint_level >= 3:
-                srs["interval_days"] = 1
-                if entry.get("last_practiced") == today_str or srs.get("next_review_date") is None:
-                    srs["next_review_date"] = (today + timedelta(days=1)).isoformat()
+            elif srs.get("next_review_date") is None:
+                entry["srs"] = apply_sm2_review(
+                    srs,
+                    quality=hint_level_to_quality(hint_level),
+                    today=today,
+                    force_interval_one=(hint_level >= 3),
+                )
         else:
             entry["status"] = "in_progress"
             entry["mastery_score"] = 0
@@ -619,8 +697,12 @@ def recalculate_progress(
 
     if current_level == "basic" and level_info["gates"]["basic_to_intermediate"]["ready"]:
         current_level = "intermediate"
+        progress["current_level"] = current_level
+        level_info = compute_level_progress(progress, syllabus)
     if current_level == "intermediate" and level_info["gates"]["intermediate_to_advanced"]["ready"]:
         current_level = "advanced"
+        progress["current_level"] = current_level
+        level_info = compute_level_progress(progress, syllabus)
 
     progress["current_level"] = current_level
     leveled_up = current_level != previous_level
@@ -772,6 +854,7 @@ def cmd_select_next(repo_root: Path) -> dict[str, Any]:
     concepts_state = progress["concepts"]
     unlocked_set = set(progress["unlocked_concepts"])
     current_level = str(progress["current_level"])
+    level_info = compute_level_progress(progress, syllabus)
 
     # 1. Resume active_concept if still in progress
     active_id = progress.get("active_concept")
@@ -796,6 +879,8 @@ def cmd_select_next(repo_root: Path) -> dict[str, Any]:
                 "current_level": current_level,
                 "unlocked_concepts": list(progress["unlocked_concepts"]),
                 "missing_prerequisites": [],
+                "feynman_pending_modules": level_info["feynman_pending_modules"],
+                "feynman_required_for_levelup": level_info["feynman_required_for_levelup"],
             }
 
     # 2. Pick next unmastered eligible concept (prioritize <= current_level, then higher)
@@ -818,6 +903,8 @@ def cmd_select_next(repo_root: Path) -> dict[str, Any]:
             "current_level": current_level,
             "unlocked_concepts": list(progress["unlocked_concepts"]),
             "missing_prerequisites": [],
+            "feynman_pending_modules": level_info["feynman_pending_modules"],
+            "feynman_required_for_levelup": level_info["feynman_required_for_levelup"],
         }
 
     def _prereqs_met(concept: dict[str, Any]) -> bool:
@@ -865,6 +952,8 @@ def cmd_select_next(repo_root: Path) -> dict[str, Any]:
         "current_level": current_level,
         "unlocked_concepts": list(progress["unlocked_concepts"]),
         "missing_prerequisites": missing_prereqs,
+        "feynman_pending_modules": level_info["feynman_pending_modules"],
+        "feynman_required_for_levelup": level_info["feynman_required_for_levelup"],
     }
 
 
@@ -1000,6 +1089,75 @@ def cmd_record_quiz(
     }
 
 
+def cmd_record_hint(
+    repo_root: Path,
+    *,
+    concept_id: str,
+    level: int,
+    today: date,
+) -> dict[str, Any]:
+    progress_path = repo_root / "state" / "progreso.json"
+    progress = load_progress(progress_path)
+    syllabus = load_syllabus(repo_root / ".ai_kb" / "syllabus.json")
+
+    cid = _ensure_valid_concept_id(concept_id, syllabus)
+    if cid not in progress["concepts"]:
+        raise StateError(
+            f"El concepto '{cid}' no ha sido iniciado aún. Ejecuta /next-lesson primero.",
+            code="concept_not_started",
+        )
+    if level not in (1, 2, 3):
+        raise StateError(
+            f"Nivel de pista inválido: {level}. Debe ser 1, 2 o 3.",
+            code="invalid_hint_level",
+        )
+
+    today_str = today.isoformat()
+    entry = progress["concepts"][cid]
+    prev_hint = int(entry.get("max_hint_level_used", 0) or 0)
+    new_hint = max(prev_hint, level)
+    entry["max_hint_level_used"] = new_hint
+    entry["last_practiced"] = today_str
+
+    prev_srs = dict(entry.get("srs", {})) if isinstance(entry.get("srs"), dict) else {}
+    prev_interval = int(prev_srs.get("interval_days", 1) or 1)
+    srs_shortened = False
+    if level == 3:
+        entry["srs"] = apply_hint_level3_penalty(prev_srs, today)
+        srs_shortened = True
+
+    ds = _ensure_daily_session(progress, today_str)
+    _append_unique(ds["concepts_practiced"], cid)
+    _update_streak(progress, today)
+
+    recalc = recalculate_progress(progress, syllabus, today)
+    _atomic_write_json(progress_path, progress)
+    frontmatter_synced = _sync_theory_frontmatter(
+        repo_root, str(entry.get("theory_file", "")), entry
+    )
+
+    projected_score = 100 if new_hint <= 1 else (85 if new_hint == 2 else 70)
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "action": "record-hint",
+        "concept_id": cid,
+        "hint_level_requested": level,
+        "previous_max_hint": prev_hint,
+        "max_hint_level_used": new_hint,
+        "status": entry["status"],
+        "mastery_score": int(entry["mastery_score"]),
+        "projected_mastery_score": projected_score,
+        "previous_interval_days": prev_interval,
+        "srs_shortened": srs_shortened,
+        "srs": dict(entry["srs"]),
+        "frontmatter_synced": frontmatter_synced,
+        "streak": dict(progress["streak"]),
+        **recalc,
+    }
+
+
 def cmd_record_review(
     repo_root: Path,
     *,
@@ -1056,6 +1214,7 @@ def cmd_record_review(
 
     today_str = today.isoformat()
     entry = progress["concepts"][cid]
+    was_mastered_before = entry.get("status") == "mastered"
     entry["max_hint_level_used"] = max(int(entry.get("max_hint_level_used", 0) or 0), hint_level)
     entry["last_practiced"] = today_str
 
@@ -1069,8 +1228,19 @@ def cmd_record_review(
         entry["exercises_passed"] = int(entry.get("exercises_passed", 0) or 0) + 1
         entry["senior_review_passed"] = True
         ds["exercises_completed_today"] = int(ds.get("exercises_completed_today", 0) or 0) + 1
+        if was_mastered_before:
+            entry["srs"] = apply_sm2_review(
+                entry.get("srs"),
+                quality=hint_level_to_quality(hint_level),
+                today=today,
+                force_interval_one=(hint_level >= 3),
+            )
     elif tests_passed:
         entry["exercises_passed"] = max(1, int(entry.get("exercises_passed", 0) or 0))
+        if hint_level >= 3:
+            entry["srs"] = apply_hint_level3_penalty(entry.get("srs"), today)
+    elif hint_level >= 3:
+        entry["srs"] = apply_hint_level3_penalty(entry.get("srs"), today)
 
     # Upsert completed project if applicable
     project_recorded: dict[str, Any] | None = None
@@ -1102,7 +1272,11 @@ def cmd_record_review(
     if syllabus and cid in syllabus["concepts"]:
         title = str(syllabus["concepts"][cid].get("title") or cid)
 
-    if entry["status"] == "mastered":
+    if recalc["level_progress"].get("feynman_required_for_levelup"):
+        ds["next_step_es"] = (
+            "Ejecuta /feynman para completar la prueba Feynman del bloque y desbloquear tu ascenso de nivel."
+        )
+    elif entry["status"] == "mastered":
         ds["next_step_es"] = (
             "Ejecuta /next-lesson para avanzar al siguiente concepto o /end-day para cerrar la jornada."
         )
@@ -1138,6 +1312,165 @@ def cmd_record_review(
         "srs": dict(entry["srs"]),
         "project_recorded": project_recorded,
         "frontmatter_synced": frontmatter_synced,
+        "streak": dict(progress["streak"]),
+        **recalc,
+    }
+
+
+def _parse_csv_concepts(raw_values: list[str] | None) -> list[str]:
+    if not raw_values:
+        return []
+    out: list[str] = []
+    for raw in raw_values:
+        for item in raw.split(","):
+            cid = item.strip()
+            if cid and cid not in out:
+                out.append(cid)
+    return out
+
+
+def cmd_record_feynman(
+    repo_root: Path,
+    *,
+    concepts: list[str] | None,
+    module_id: str | None,
+    level: str | None,
+    passed: bool,
+    today: date,
+) -> dict[str, Any]:
+    selectors = sum(bool(x) for x in (concepts, module_id, level))
+    if selectors != 1:
+        raise StateError(
+            "Debes especificar exactamente un alcance: --concepts, --module o --level.",
+            code="invalid_feynman_scope",
+        )
+
+    progress_path = repo_root / "state" / "progreso.json"
+    progress = load_progress(progress_path)
+    syllabus = load_syllabus(repo_root / ".ai_kb" / "syllabus.json")
+    concepts_state = progress["concepts"]
+
+    target_cids: list[str] = []
+    unmastered_in_scope: list[str] = []
+    scope_desc = ""
+
+    if concepts:
+        scope_desc = f"concepts:{','.join(concepts)}"
+        for raw_cid in concepts:
+            cid = _ensure_valid_concept_id(raw_cid, syllabus)
+            c_entry = concepts_state.get(cid)
+            if not isinstance(c_entry, dict) or c_entry.get("status") != "mastered":
+                raise StateError(
+                    f"El concepto '{cid}' aún no está en estado 'mastered'. "
+                    "Debes dominarlo antes de aprobar su prueba Feynman.",
+                    code="concept_not_mastered",
+                )
+            target_cids.append(cid)
+    elif module_id:
+        if syllabus is None:
+            raise StateError(
+                "Se requiere .ai_kb/syllabus.json para registrar Feynman por --module.",
+                code="missing_syllabus",
+            )
+        mod_clean = module_id.strip()
+        scope_desc = f"module:{mod_clean}"
+        matched_mod = next(
+            (m for m in syllabus.get("modules", []) if isinstance(m, dict) and m.get("id") == mod_clean),
+            None,
+        )
+        if matched_mod is None:
+            raise StateError(
+                f"El módulo '{mod_clean}' no existe en .ai_kb/syllabus.json.",
+                code="unknown_module",
+            )
+        for raw_cid in matched_mod.get("concept_ids", []):
+            cid = str(raw_cid).strip()
+            if not cid:
+                continue
+            c_entry = concepts_state.get(cid)
+            if isinstance(c_entry, dict) and c_entry.get("status") == "mastered":
+                target_cids.append(cid)
+            else:
+                unmastered_in_scope.append(cid)
+        if not target_cids:
+            raise StateError(
+                f"El módulo '{mod_clean}' no tiene conceptos en estado 'mastered' todavía.",
+                code="no_mastered_in_scope",
+            )
+    else:
+        assert level is not None
+        lvl = level.strip()
+        if lvl not in LEVEL_ORDER:
+            raise StateError(
+                f"Nivel inválido para --level: {level!r}. Usa basic, intermediate o advanced.",
+                code="invalid_level",
+            )
+        if syllabus is None:
+            raise StateError(
+                "Se requiere .ai_kb/syllabus.json para registrar Feynman por --level.",
+                code="missing_syllabus",
+            )
+        scope_desc = f"level:{lvl}"
+        for cdata in ordered_syllabus_concepts(syllabus):
+            if str(cdata.get("level", "")) != lvl:
+                continue
+            cid = str(cdata["id"])
+            c_entry = concepts_state.get(cid)
+            if isinstance(c_entry, dict) and c_entry.get("status") == "mastered":
+                target_cids.append(cid)
+            else:
+                unmastered_in_scope.append(cid)
+        if not target_cids:
+            raise StateError(
+                f"No hay conceptos dominados en nivel '{lvl}' para registrar la prueba Feynman.",
+                code="no_mastered_in_scope",
+            )
+
+    today_str = today.isoformat()
+    ds = _ensure_daily_session(progress, today_str)
+    updated_concepts: list[str] = []
+
+    for cid in target_cids:
+        entry = concepts_state[cid]
+        if passed:
+            entry["feynman_passed"] = True
+        entry["last_practiced"] = today_str
+        _append_unique(ds["concepts_practiced"], cid)
+        updated_concepts.append(cid)
+
+    _update_streak(progress, today)
+    recalc = recalculate_progress(progress, syllabus, today)
+
+    if recalc["leveled_up"]:
+        ds["next_step_es"] = (
+            f"¡Nivel {recalc['current_level']} desbloqueado! Ejecuta /next-lesson para iniciar el nuevo bloque."
+        )
+    elif passed:
+        ds["next_step_es"] = (
+            "Prueba Feynman aprobada. Ejecuta /next-lesson para continuar o /end-day para cerrar la jornada."
+        )
+    else:
+        ds["next_step_es"] = (
+            "Repasa las conexiones clave del bloque en tu bóveda y vuelve a intentar /feynman."
+        )
+
+    _atomic_write_json(progress_path, progress)
+
+    synced_notes: list[str] = []
+    for cid in updated_concepts:
+        tf = str(concepts_state[cid].get("theory_file", ""))
+        if _sync_theory_frontmatter(repo_root, tf, concepts_state[cid]):
+            synced_notes.append(tf)
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "action": "record-feynman",
+        "scope": scope_desc,
+        "passed": bool(passed),
+        "updated_concepts": updated_concepts,
+        "unmastered_in_scope": unmastered_in_scope,
+        "synced_notes": synced_notes,
         "streak": dict(progress["streak"]),
         **recalc,
     }
@@ -1219,7 +1552,7 @@ def cmd_close_day(
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Motor determinista de progreso, dominio y subida de nivel (Study Engine Fase 2)."
+        description="Motor determinista de progreso, dominio, pistas, Feynman y subida de nivel (Fases 2-3)."
     )
     parser.add_argument(
         "--repo-root",
@@ -1250,6 +1583,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_quiz.add_argument("--date", default=None)
     p_quiz.add_argument("--json", action="store_true", dest="as_json")
 
+    p_hint = sub.add_parser(
+        "record-hint",
+        help="Registra el uso de una pista graduada (nivel 1..3) y su impacto en mastery y SRS.",
+    )
+    p_hint.add_argument("--concept", required=True)
+    p_hint.add_argument("--level", required=True, type=int, choices=(1, 2, 3))
+    p_hint.add_argument("--date", default=None)
+    p_hint.add_argument("--json", action="store_true", dest="as_json")
+
     p_rev = sub.add_parser("record-review", help="Registra evidencia de tests y revisión senior.")
     p_rev.add_argument("--concept", required=True)
     p_rev.add_argument("--tests-passed", required=True, type=_parse_bool)
@@ -1260,6 +1602,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--project-path", default=None)
     p_rev.add_argument("--date", default=None)
     p_rev.add_argument("--json", action="store_true", dest="as_json")
+
+    p_feyn = sub.add_parser(
+        "record-feynman",
+        help="Registra el resultado de la prueba Feynman por conceptos, módulo o nivel.",
+    )
+    p_feyn.add_argument("--concepts", action="append", default=None)
+    p_feyn.add_argument("--module", dest="module_id", default=None)
+    p_feyn.add_argument("--level", choices=VALID_LEVELS, default=None)
+    p_feyn.add_argument("--passed", required=True, type=_parse_bool)
+    p_feyn.add_argument("--date", default=None)
+    p_feyn.add_argument("--json", action="store_true", dest="as_json")
 
     p_rec = sub.add_parser("recalculate", help="Recalcula dominio, desbloqueos y nivel.")
     p_rec.add_argument("--date", default=None)
@@ -1288,6 +1641,17 @@ def _render_human(result: dict[str, Any]) -> str:
             f"[OK] Test escrito de {result['concept_id']}: "
             f"passed={result['written_quiz_passed']} | status={result['status']}"
         )
+    if action == "record-hint":
+        srs_note = (
+            f" | SRS acortado a {result['srs']['interval_days']}d (próximo: {result['srs']['next_review_date']})"
+            if result.get("srs_shortened")
+            else ""
+        )
+        return (
+            f"[OK] Pista nivel {result['hint_level_requested']} registrada en {result['concept_id']} "
+            f"(max_hint={result['max_hint_level_used']}, mastery proyectado={result['projected_mastery_score']}%)"
+            f"{srs_note}"
+        )
     if action == "record-review":
         lvl_msg = (
             f" | ¡SUBIDA DE NIVEL: {result['previous_level']} -> {result['current_level']}!"
@@ -1297,6 +1661,16 @@ def _render_human(result: dict[str, Any]) -> str:
         return (
             f"[OK] Revisión de {result['concept_id']}: status={result['status']} "
             f"(score={result['mastery_score']}){lvl_msg}"
+        )
+    if action == "record-feynman":
+        lvl_msg = (
+            f" | ¡SUBIDA DE NIVEL: {result['previous_level']} -> {result['current_level']}!"
+            if result.get("leveled_up")
+            else f" | nivel={result['current_level']}"
+        )
+        return (
+            f"[OK] Prueba Feynman ({result['scope']}): passed={result['passed']} "
+            f"| conceptos={len(result['updated_concepts'])}{lvl_msg}"
         )
     if action == "close-day":
         return (
@@ -1334,6 +1708,13 @@ def main(argv: list[str] | None = None) -> int:
                 passed=args.passed,
                 today=_parse_iso_date(args.date),
             )
+        elif args.command == "record-hint":
+            result = cmd_record_hint(
+                repo_root,
+                concept_id=args.concept,
+                level=args.level,
+                today=_parse_iso_date(args.date),
+            )
         elif args.command == "record-review":
             result = cmd_record_review(
                 repo_root,
@@ -1344,6 +1725,15 @@ def main(argv: list[str] | None = None) -> int:
                 project_id=args.project_id,
                 project_type=args.project_type,
                 project_path=args.project_path,
+                today=_parse_iso_date(args.date),
+            )
+        elif args.command == "record-feynman":
+            result = cmd_record_feynman(
+                repo_root,
+                concepts=_parse_csv_concepts(args.concepts) or None,
+                module_id=args.module_id,
+                level=args.level,
+                passed=args.passed,
                 today=_parse_iso_date(args.date),
             )
         elif args.command == "recalculate":

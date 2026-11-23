@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic create-only practice scaffolder for Study Engine (Phase 2).
+"""Deterministic create-only practice scaffolder for Study Engine (Phases 2-3).
 
 Materializes a brand-new, validator-approved exercise folder inside practica/
 WITHOUT weakening the anti-cheat PreToolUse hook (.agents/hooks.json +
@@ -16,9 +16,18 @@ Security & pedagogical invariants enforced deterministically:
    for the target concept_id.
 4. Validator gate: requires a separate validator_report JSON with approved == true,
    all 4 criteria passed, zero leaked_concepts, no_solution_spoiler == true,
-   runnable_offline_tests == true, and rounds in {1, 2}.
-5. Anti-solution starter guard: for all modalities except 'debug', every file
-   with role == 'starter' must contain an explicit TODO placeholder marker.
+   no_implementation_recipe == true, runnable_offline_tests == true,
+   debug_symptom_only == true (for debug modality), and rounds in {1, 2}.
+5. Progressive scaffolding & anti-solution guard by modality/level:
+   - debug: >=1 complete broken starter file (MUST NOT contain TODO/FIXME/BUG/HACK
+     spoiler comments) + >=1 test file.
+   - basic (isolated/combined/algorithm): >=1 starter file with explicit TODO
+     marker + >=1 test file.
+   - intermediate (isolated/combined/algorithm): >=1 black-box test file; starter
+     is optional (minimal public boundary stub with TODO if present).
+   - advanced / local_project / github_project: 0 starter files and 0 test files
+     explicitly allowed (student architects solution and writes their own tests);
+     if any starter file is exceptionally included, it must contain TODO.
 6. Path traversal & symlink jail: rejects absolute paths, '..', backslashes,
    '.git' segments, duplicate paths, and symlinks escaping practica/.
 
@@ -54,6 +63,8 @@ MODALITY_SUBDIRS: dict[str, str] = {
 }
 
 VALID_ROLES: frozenset[str] = frozenset({"readme", "starter", "test", "config"})
+VALID_LEVELS: frozenset[str] = frozenset({"basic", "intermediate", "advanced"})
+OPEN_ENDED_MODALITIES: frozenset[str] = frozenset({"local_project", "github_project"})
 REQUIRED_VALIDATOR_CRITERIA: tuple[str, ...] = (
     "spanish_clarity",
     "zero_concept_leakage",
@@ -65,6 +76,7 @@ FOLDER_NAME_RE = re.compile(r"^([0-9]{2})-([a-z0-9]+(?:-[a-z0-9]+)*)$")
 CONCEPT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 TODO_MARKER_RE = re.compile(r"\bTODO\b", re.IGNORECASE)
+DEBUG_SPOILER_RE = re.compile(r"\b(?:TODO|FIXME|BUG|HACK)\b", re.IGNORECASE)
 IGNORED_NAMES: frozenset[str] = frozenset({".gitkeep", ".DS_Store", "Thumbs.db"})
 
 
@@ -135,6 +147,14 @@ def _validate_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
             code="invalid_modality",
         )
 
+    level = str(manifest.get("level", "")).strip()
+    if level not in VALID_LEVELS:
+        raise ScaffoldError(
+            f"Nivel inválido o ausente en el manifiesto: {level!r}. "
+            "Permitidos: basic, intermediate, advanced.",
+            code="invalid_level",
+        )
+
     expected_subdir = MODALITY_SUBDIRS[modality]
     target_subdir = str(manifest.get("target_subdir", "")).strip()
     if target_subdir != expected_subdir:
@@ -162,6 +182,8 @@ def _validate_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
     validated_files: list[dict[str, str]] = []
     seen_paths: set[str] = set()
     has_readme = False
+    starter_count = 0
+    test_count = 0
 
     for idx, item in enumerate(files):
         if not isinstance(item, dict):
@@ -221,13 +243,32 @@ def _validate_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
             if norm_rel == "README.md":
                 has_readme = True
 
-        if role == "starter" and modality != "debug":
-            if not TODO_MARKER_RE.search(content):
-                raise ScaffoldError(
-                    f"Protección anti-solución: el archivo starter '{norm_rel}' debe incluir "
-                    "un marcador explícito 'TODO' (excepto en modalidad 'debug').",
-                    code="starter_missing_todo",
-                )
+        if role == "starter":
+            starter_count += 1
+            if modality == "debug":
+                if not content.strip():
+                    raise ScaffoldError(
+                        f"El archivo starter '{norm_rel}' en modalidad 'debug' no puede estar vacío.",
+                        code="empty_starter",
+                    )
+                spoiler_match = DEBUG_SPOILER_RE.search(content)
+                if spoiler_match:
+                    raise ScaffoldError(
+                        f"Protección solo-síntoma (debug-kata): el starter '{norm_rel}' contiene "
+                        f"un comentario/marcador delator ('{spoiler_match.group(0)}'). "
+                        "El código roto en debug debe ser completo y sin pistas TODO/FIXME/BUG.",
+                        code="debug_starter_spoiler_comment",
+                    )
+            else:
+                if not TODO_MARKER_RE.search(content):
+                    raise ScaffoldError(
+                        f"Protección anti-solución: el archivo starter '{norm_rel}' debe incluir "
+                        "un marcador explícito 'TODO' (excepto en modalidad 'debug').",
+                        code="starter_missing_todo",
+                    )
+
+        if role == "test":
+            test_count += 1
 
         validated_files.append({"path": norm_rel, "role": role, "content": content})
 
@@ -237,12 +278,53 @@ def _validate_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
             code="missing_readme",
         )
 
+    # Progressive scaffolding rules by modality and level
+    is_open_ended = level == "advanced" or modality in OPEN_ENDED_MODALITIES
+    if modality == "debug":
+        if starter_count < 1:
+            raise ScaffoldError(
+                "La modalidad 'debug' requiere al menos 1 archivo role='starter' completo pero roto.",
+                code="debug_missing_starter",
+            )
+        if test_count < 1:
+            raise ScaffoldError(
+                "La modalidad 'debug' requiere al menos 1 archivo role='test' que reproduzca el fallo.",
+                code="missing_tests",
+            )
+    elif is_open_ended:
+        # Advanced level, local_project, and github_project allow 0 starter AND 0 test files
+        # so the student architects the solution and writes their own automated tests.
+        pass
+    elif level == "basic":
+        if starter_count < 1:
+            raise ScaffoldError(
+                f"En nivel 'basic' ({modality}), el andamiaje requiere al menos 1 archivo "
+                "role='starter' compilable con firmas exactas y marcador TODO.",
+                code="basic_missing_starter",
+            )
+        if test_count < 1:
+            raise ScaffoldError(
+                f"En nivel 'basic' ({modality}), se requiere al menos 1 archivo role='test' offline.",
+                code="missing_tests",
+            )
+    else:
+        # level == "intermediate" with isolated/combined/algorithm: black-box tests required;
+        # starter is optional (minimal public boundary stub with TODO if included).
+        if test_count < 1:
+            raise ScaffoldError(
+                f"En nivel 'intermediate' ({modality}), se requiere al menos 1 archivo role='test' de caja negra.",
+                code="missing_tests",
+            )
+
     return {
         "concept_id": concept_id,
         "modality": modality,
+        "level": level,
         "target_subdir": target_subdir,
         "folder_name": folder_name,
         "files": validated_files,
+        "starter_count": starter_count,
+        "test_count": test_count,
     }
 
 
@@ -251,6 +333,7 @@ def _validate_validator_report(
     *,
     rounds: int,
     expected_concept_id: str,
+    expected_modality: str,
 ) -> None:
     if rounds not in (1, 2):
         raise ScaffoldError(
@@ -311,10 +394,22 @@ def _validate_validator_report(
             "Rechazado: integrity_checks.no_solution_spoiler debe ser true.",
             code="solution_spoiler_detected",
         )
+    if integrity.get("no_implementation_recipe") is not True:
+        raise ScaffoldError(
+            "Rechazado: integrity_checks.no_implementation_recipe debe ser true "
+            "(el README debe especificar el 'qué', jamás recetas algorítmicas del 'cómo').",
+            code="implementation_recipe_detected",
+        )
     if integrity.get("runnable_offline_tests") is not True:
         raise ScaffoldError(
             "Rechazado: integrity_checks.runnable_offline_tests debe ser true.",
             code="tests_not_offline",
+        )
+    if expected_modality == "debug" and integrity.get("debug_symptom_only") is not True:
+        raise ScaffoldError(
+            "Rechazado: en modalidad 'debug', integrity_checks.debug_symptom_only debe ser true "
+            "(el README solo puede describir el síntoma, cómo reproducirlo y el comportamiento esperado).",
+            code="debug_spoiler_detected",
         )
 
 
@@ -455,6 +550,7 @@ def cmd_scaffold(
         raw_report,
         rounds=rounds,
         expected_concept_id=manifest["concept_id"],
+        expected_modality=manifest["modality"],
     )
 
     _verify_written_quiz_gate(repo_root, manifest["concept_id"])
@@ -510,7 +606,10 @@ def cmd_scaffold(
         "ok": True,
         "concept_id": manifest["concept_id"],
         "modality": manifest["modality"],
+        "level": manifest["level"],
         "rounds": rounds,
+        "starter_count": manifest["starter_count"],
+        "test_count": manifest["test_count"],
         "relative_dir": rel_dir,
         "created_dir": str(resolved_target),
         "files_created": created_files,

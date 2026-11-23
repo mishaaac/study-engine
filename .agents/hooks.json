@@ -12,5 +12,14 @@
         ]
       }
     ]
+  },
+  "srs-warmup": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ../scripts/srs.py session-hook",
+        "timeout": 10
+      }
+    ]
   }
 }

@@ -18,7 +18,7 @@ Deliver the daily theory block in **Spanish (warm, structured professor tone)** 
 - **Deterministic state only:** Never hand-edit `state/progreso.json`. Always use `scripts/update_mastery.py` for selection, lesson registration, and recording quiz results.
 - **Strict workspace boundaries:** Never read `libros_raw/` directly during `/next-lesson` (use `.ai_kb/syllabus.json` and `.ai_kb/conceptos/<id>.md`), and never write inside `practica/` or `libros_raw/`.
 - **Obsidian Markdown-first:** Use only standard Markdown, YAML Properties (`docs/02-SCHEMAS.md` Section 7), and native Obsidian Callouts — zero community plugins.
-- **Phase 2 scope:** Do not create Phase 3 files (`state/error_patterns.json`, `vault/00-Mapa-Ruta.canvas`, `scripts/srs.py`).
+- **Multi-book enrichment awareness:** When `.ai_kb/syllabus.json` lists multiple `sources` for a concept (from two or more books), include all `<book>/<chapter>` entries in `book_sources` and synthesize the best insights from `.ai_kb/conceptos/<concept_id>.md` calibrated strictly to `current_level`.
 
 ## Steps
 
@@ -36,7 +36,9 @@ Deliver the daily theory block in **Spanish (warm, structured professor tone)** 
    python3 scripts/update_mastery.py select-next --json
    ```
 5. Inspect the JSON output carefully:
-   - **If `all_concepts_mastered == true`:** Congratulate the student in Spanish, summarize their unlocked concepts, and recommend running `/end-day` or adding new chapters/books via `/ingest-books`. Stop.
+   - If `feynman_required_for_levelup == true`: mention warmly in Spanish that the student already met mastery + project milestones for their level and can run **`/feynman`** (compatible with `/voice`) whenever they want to unlock the level upgrade, while still letting them continue if they prefer.
+   - If `feynman_pending_modules` is non-empty: briefly note which completed module is ready for **`/feynman`**.
+   - **If `all_concepts_mastered == true`:** Congratulate the student in Spanish, summarize their unlocked concepts, remind them of `/feynman` if pending, and recommend running `/end-day` or adding new chapters/books via `/ingest-books`. Stop.
    - **If `already_started == true` and `theory_file_exists == true` and `written_quiz_passed == true`:**
      - Inform the student in Spanish that they already completed the theory block and passed the written quiz for `<concept_id>`.
      - Link their existing theory note (`<theory_file>`) and invite them to run `/create-practice` (or ask if they want a quick conceptual refresher). Stop.

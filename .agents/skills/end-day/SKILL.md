@@ -3,24 +3,25 @@ name: end-day
 description: >-
   Close the daily study session by persisting a Spanish summary and next step
   via scripts/update_mastery.py close-day, synchronizing vault/00-Dashboard.md,
-  and printing the deterministic terminal DNI progress card via
+  regenerating vault/00-Mapa-Ruta.canvas (when syllabus.json exists), and
+  printing the deterministic terminal DNI progress card via
   scripts/render_card.py --sync-dashboard. Use when the user invokes /end-day.
 ---
 
 # End Day Skill (`/end-day`)
 
-Close the student's daily study session with an encouraging summary in **Spanish**, synchronize their Obsidian dashboard (`vault/00-Dashboard.md`), and display the deterministic terminal **DNI de progreso** matching `state/progreso.json` 1:1.
+Close the student's daily study session with an encouraging summary in **Spanish**, synchronize their Obsidian dashboard (`vault/00-Dashboard.md`) and visual roadmap (`vault/00-Mapa-Ruta.canvas`), and display the deterministic terminal **DNI de progreso** matching `state/progreso.json` and `state/error_patterns.json` 1:1.
 
 ## Non-Negotiable Rules
 - **Spanish for the student:** Summary, next step, DNI card, Dashboard, and closing encouragement must be in **Spanish** (warm professor tone).
-- **Single source of truth:** Never invent, estimate, or round progress numbers manually. Always persist via `scripts/update_mastery.py close-day` and render via `scripts/render_card.py --sync-dashboard`.
-- **Exact parity:** Present the **exact** DNI card emitted by `scripts/render_card.py --sync-dashboard` verbatim in a fenced `text` code block so terminal output, `vault/00-Dashboard.md`, and `state/progreso.json` match 100%.
+- **Single source of truth:** Never invent, estimate, or round progress numbers manually. Always persist via `scripts/update_mastery.py close-day`, render via `scripts/render_card.py --sync-dashboard`, and refresh the canvas via `scripts/build_canvas.py`.
+- **Exact parity:** Present the **exact** DNI card emitted by `scripts/render_card.py --sync-dashboard` verbatim in a fenced `text` code block so terminal output, `vault/00-Dashboard.md`, `vault/00-Mapa-Ruta.canvas`, `state/progreso.json`, and `state/error_patterns.json` match 100%.
 - **Strict workspace boundaries:** Never touch `libros_raw/` or `practica/`.
 
 ## Steps
 
 ### 1. Inspect Current Day State
-1. Read `track.yaml`, `state/progreso.json`, and `.ai_kb/syllabus.json` (if present).
+1. Read `track.yaml`, `state/progreso.json`, `state/error_patterns.json` (if present), and `.ai_kb/syllabus.json` (if present).
    - If `state/progreso.json` does not exist yet, initialize it cleanly first:
      ```bash
      python3 scripts/update_mastery.py init --if-missing --json
@@ -29,13 +30,13 @@ Close the student's daily study session with an encouraging summary in **Spanish
    - `daily_session.concepts_practiced`
    - `daily_session.concepts_mastered_today`
    - `daily_session.exercises_completed_today`
-   - `active_concept` and its status (`written_quiz_passed`, `exercises_passed`, `senior_review_passed`, `mastery_score`)
-   - `streak` and `current_level`
+   - `active_concept` and its status (`written_quiz_passed`, `exercises_passed`, `senior_review_passed`, `feynman_passed`, `mastery_score`)
+   - `streak`, `current_level`, due SRS reviews, and active anti-patterns.
 
 ### 2. Compose Concise Spanish Summary & Next Step
 Draft two brief, concrete Spanish strings grounded strictly in verified session progress:
-- `summary_es` (1–2 crisp sentences): What the student actually studied, practiced, or mastered today (or an honest note if today was only setup/planning).
-- `next_step_es` (1 concrete actionable sentence): Exact command and focus for the next session (e.g., `"Ejecuta /next-lesson para avanzar al siguiente concepto del plan."` or `"Completa y revisa tu práctica activa con /review-work."`).
+- `summary_es` (1–2 crisp sentences): What the student actually studied, practiced, debugged, or mastered today (or an honest note if today was only setup/planning).
+- `next_step_es` (1 concrete actionable sentence): Exact command and focus for the next session (e.g., `"Ejecuta /feynman para cerrar el bloque básico y subir a intermediate."` or `"Ejecuta /next-lesson para avanzar al siguiente concepto del plan."`).
 
 ### 3. Persist Day Closure Deterministically
 Run:
@@ -47,15 +48,19 @@ python3 scripts/update_mastery.py close-day \
 ```
 Verify `ok == true`.
 
-### 4. Synchronize `vault/00-Dashboard.md` & Render Terminal DNI Card
-Run:
-```bash
-python3 scripts/render_card.py --sync-dashboard
-```
-Capture the **exact** terminal DNI card printed to stdout.
+### 4. Synchronize `vault/00-Dashboard.md`, `vault/00-Mapa-Ruta.canvas` & Render Terminal DNI Card
+1. Run:
+   ```bash
+   python3 scripts/render_card.py --sync-dashboard
+   ```
+   Capture the **exact** terminal DNI card printed to stdout.
+2. If `.ai_kb/syllabus.json` exists, regenerate the Obsidian visual roadmap:
+   ```bash
+   python3 scripts/build_canvas.py --json
+   ```
 
 ### 5. Present Closing Report to the Student (Spanish)
 1. Display the **exact** DNI card output verbatim inside a fenced `text` block (do not reformat, re-wrap, or alter any number or border).
 2. Add a concise, warm Spanish closing note with:
-   - Clickable `file://` link to `vault/00-Dashboard.md` using the repository's actual absolute path.
+   - Clickable `file://` link to `vault/00-Dashboard.md` (and `vault/00-Mapa-Ruta.canvas` when generated) using the repository's actual absolute path.
    - Quick reminder of the exact `next_step_es` for tomorrow.

@@ -25,6 +25,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from doctor import parse_simple_yaml  # noqa: E402
+from error_patterns import load_error_patterns, summarize_error_patterns  # noqa: E402
+from srs import get_due_reviews, get_upcoming_reviews  # noqa: E402
 from update_mastery import (  # noqa: E402
     SCHEMA_VERSION,
     StateError,
@@ -94,6 +96,7 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
             "written_quiz_passed": bool(c_state.get("written_quiz_passed", False)),
             "exercises_passed": int(c_state.get("exercises_passed", 0) or 0),
             "senior_review_passed": bool(c_state.get("senior_review_passed", False)),
+            "feynman_passed": bool(c_state.get("feynman_passed", False)),
             "max_hint_level_used": int(c_state.get("max_hint_level_used", 0) or 0),
             "mastery_score": int(c_state.get("mastery_score", 0) or 0),
             "last_practiced": c_state.get("last_practiced"),
@@ -110,23 +113,46 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
                 "title": str(c_meta.get("title") or cid),
                 "level": str(c_meta.get("level") or "basic"),
                 "mastery_score": int(c_state.get("mastery_score", 0) or 0),
+                "feynman_passed": bool(c_state.get("feynman_passed", False)),
                 "last_practiced": c_state.get("last_practiced"),
                 "theory_file": str(c_state.get("theory_file", "")),
             }
         )
 
-    # Next level-up gate summary
+    # SRS due reviews & anti-pattern radar (Phase 3, graceful fallback if missing)
+    due_reviews = get_due_reviews(progress, syllabus, today)
+    upcoming_reviews = get_upcoming_reviews(progress, syllabus, today, window_days=7)
+    try:
+        err_patterns_raw = load_error_patterns(
+            repo_root / "state" / "error_patterns.json", allow_missing=True
+        )
+        err_patterns_summary = summarize_error_patterns(err_patterns_raw)
+    except Exception:  # noqa: BLE001 — graceful fallback in card renderer
+        err_patterns_summary = {
+            "counts": {"active": 0, "improving": 0, "resolved": 0, "total": 0},
+            "active": [],
+            "improving": [],
+            "patterns": [],
+        }
+
+    # Next level-up gate summary (includes Option A Feynman gate)
     if current_level == "basic":
         b = level_info["levels"]["basic"]
+        b_gate = level_info["gates"]["basic_to_intermediate"]
+        feyn_tag = "OK" if b_gate["feynman_met"] else f"{b['feynman_pct']}%/85%"
         gate_text = (
             f"Meta intermediate: {b['pct']}%/85% básico ({b['mastered']}/{b['total']}) "
-            f"+ {level_info['local_projects_completed']}/1 local_project"
+            f"+ {level_info['local_projects_completed']}/1 local_project "
+            f"+ Feynman: {feyn_tag}"
         )
     elif current_level == "intermediate":
         inter = level_info["levels"]["intermediate"]
+        i_gate = level_info["gates"]["intermediate_to_advanced"]
+        feyn_tag = "OK" if i_gate["feynman_met"] else f"{inter['feynman_pct']}%/85%"
         gate_text = (
             f"Meta advanced: {inter['pct']}%/85% intermedio ({inter['mastered']}/{inter['total']}) "
-            f"+ {level_info['github_projects_completed']}/1 github_project"
+            f"+ {level_info['github_projects_completed']}/1 github_project "
+            f"+ Feynman: {feyn_tag}"
         )
     else:
         gate_text = "Nivel máximo alcanzado (advanced)."
@@ -153,6 +179,7 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
                         "title": str(c_meta.get("title") or cid),
                         "status": str(c_state.get("status", "pending")),
                         "mastery_score": int(c_state.get("mastery_score", 0) or 0),
+                        "feynman_passed": bool(c_state.get("feynman_passed", False)),
                         "theory_file": str(c_state.get("theory_file", "")),
                     }
                 )
@@ -192,6 +219,14 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
             "github_completed": level_info["github_projects_completed"],
             "items": list(progress["projects"]),
         },
+        "feynman_pending_modules": level_info["feynman_pending_modules"],
+        "feynman_required_for_levelup": level_info["feynman_required_for_levelup"],
+        "srs": {
+            "due_count": len(due_reviews),
+            "due_reviews": due_reviews,
+            "upcoming_7d_count": len(upcoming_reviews),
+        },
+        "error_patterns": err_patterns_summary,
         "next_level_gate_es": gate_text,
         "daily_session": {
             "date": ds.get("date"),
@@ -307,6 +342,7 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
     else:
         quiz_mark = "✓" if active["written_quiz_passed"] else "✗"
         rev_mark = "✓" if active["senior_review_passed"] else "✗"
+        feyn_mark = "✓" if active.get("feynman_passed") else "✗"
         lines.extend(
             _box_wrapped(
                 "• ",
@@ -317,8 +353,46 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
         )
         lines.append(
             _box_line(
-                f"  Test escrito: [{quiz_mark}]  Ejercicios: {active['exercises_passed']}  "
-                f"Revisión Senior: [{rev_mark}]",
+                f"  Quiz: [{quiz_mark}]  Ejercicios: {active['exercises_passed']}  "
+                f"Senior: [{rev_mark}]  Feynman: [{feyn_mark}]",
+                inner,
+            )
+        )
+
+    srs_info = snapshot.get("srs", {"due_count": 0, "due_reviews": [], "upcoming_7d_count": 0})
+    ep_info = snapshot.get(
+        "error_patterns",
+        {"counts": {"active": 0, "improving": 0, "resolved": 0, "total": 0}, "active": []},
+    )
+    ep_counts = ep_info["counts"]
+
+    if srs_info["due_count"] > 0:
+        due_ids = ", ".join(item["concept_id"] for item in srs_info["due_reviews"][:3])
+        extra_due = (
+            f" (+{srs_info['due_count'] - 3} más)" if srs_info["due_count"] > 3 else ""
+        )
+        srs_line = f"{srs_info['due_count']} vencido(s): {due_ids}{extra_due}"
+    else:
+        srs_line = f"Al día (próximos 7 días: {srs_info['upcoming_7d_count']})"
+
+    radar_line = (
+        f"{ep_counts['active']} activos | {ep_counts['improving']} mejorando | "
+        f"{ep_counts['resolved']} resueltos"
+    )
+    lines.extend(
+        [
+            sep,
+            _box_line("RETENCIÓN Y RADAR", inner),
+            *_box_wrapped("SRS hoy    : ", srs_line, inner),
+            *_box_wrapped("Anti-patr. : ", radar_line, inner),
+        ]
+    )
+    if ep_info["active"]:
+        top_ep = ep_info["active"][0]
+        lines.extend(
+            _box_wrapped(
+                "Foco radar : ",
+                f"{top_ep['id']} ({top_ep['occurrences']}x) — {top_ep['description_es']}",
                 inner,
             )
         )
@@ -362,6 +436,12 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
     proj = snapshot["projects"]
     ds = snapshot["daily_session"]
     active = snapshot["active_concept"]
+    srs_info = snapshot.get("srs", {"due_count": 0, "due_reviews": [], "upcoming_7d_count": 0})
+    ep_info = snapshot.get(
+        "error_patterns",
+        {"counts": {"active": 0, "improving": 0, "resolved": 0, "total": 0}, "patterns": []},
+    )
+    ep_counts = ep_info["counts"]
 
     last_study_yaml = f'"{streak["last_study_date"]}"' if streak["last_study_date"] else "null"
 
@@ -374,6 +454,8 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         f"best_streak_days: {streak['best_days']}",
         f"unlocked_count: {snapshot['unlocked_count']}",
         f"total_concepts: {snapshot['total_concepts']}",
+        f"srs_due_count: {srs_info['due_count']}",
+        f"active_error_patterns: {ep_counts['active']}",
         f"last_study_date: {last_study_yaml}",
         f'updated_at: "{snapshot["updated_at"]}"',
         "tags:",
@@ -388,25 +470,31 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         f"> - **Nivel actual:** {snapshot['current_level_es']} (`{snapshot['current_level']}`)",
         f"> - **Racha actual:** {_format_days_es(streak['current_days'])} (Mejor: {_format_days_es(streak['best_days'])} | Último estudio: `{streak['last_study_date'] or 'sin registro'}`)",
         f"> - **Conceptos desbloqueados:** {snapshot['unlocked_count']} / {snapshot['total_concepts']}",
+        f"> - **Repasos SRS vencidos hoy:** {srs_info['due_count']} (próximos 7 días: {srs_info['upcoming_7d_count']})",
+        f"> - **Radar de anti-patrones:** {ep_counts['active']} activos | {ep_counts['improving']} mejorando | {ep_counts['resolved']} resueltos",
         f"> - **Siguiente ascenso:** {snapshot['next_level_gate_es']}",
+        "> - **Mapa visual:** [[00-Mapa-Ruta.canvas|Abrir Mapa de Ruta en Obsidian]]",
         "",
         "## Progreso por nivel",
         "",
-        "| Nivel | Dominados | Total | Avance | Proyectos completados |",
-        "| :--- | :---: | :---: | :---: | :---: |",
+        "| Nivel | Dominados | Total | Avance | Feynman | Proyectos completados |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: |",
         (
             f"| Básico (`basic`) | {lvls['basic']['mastered']} | {lvls['basic']['total']} | "
             f"`{_progress_bar(lvls['basic']['pct'])}` {lvls['basic']['pct']}% | "
+            f"{lvls['basic']['feynman_passed']}/{lvls['basic']['total']} ({lvls['basic']['feynman_pct']}%) | "
             f"Locales: {proj['local_completed']}/1 |"
         ),
         (
             f"| Intermedio (`intermediate`) | {lvls['intermediate']['mastered']} | {lvls['intermediate']['total']} | "
             f"`{_progress_bar(lvls['intermediate']['pct'])}` {lvls['intermediate']['pct']}% | "
+            f"{lvls['intermediate']['feynman_passed']}/{lvls['intermediate']['total']} ({lvls['intermediate']['feynman_pct']}%) | "
             f"GitHub: {proj['github_completed']}/1 |"
         ),
         (
             f"| Avanzado (`advanced`) | {lvls['advanced']['mastered']} | {lvls['advanced']['total']} | "
-            f"`{_progress_bar(lvls['advanced']['pct'])}` {lvls['advanced']['pct']}% | — |"
+            f"`{_progress_bar(lvls['advanced']['pct'])}` {lvls['advanced']['pct']}% | "
+            f"{lvls['advanced']['feynman_passed']}/{lvls['advanced']['total']} ({lvls['advanced']['feynman_pct']}%) | — |"
         ),
         "",
         "## Tema activo",
@@ -425,6 +513,7 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         note_link = _obsidian_note_link(active["theory_file"], active["title"])
         quiz_str = "Aprobado" if active["written_quiz_passed"] else "Pendiente"
         rev_str = "Aprobada" if active["senior_review_passed"] else "Pendiente"
+        feyn_str = "Aprobada" if active.get("feynman_passed") else "Pendiente"
         out.extend(
             [
                 f"> [!abstract] {active['id']} — {active['title']}",
@@ -433,10 +522,46 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
                 f"> - **Test escrito:** {quiz_str}",
                 f"> - **Ejercicios aprobados:** {active['exercises_passed']}",
                 f"> - **Revisión Senior:** {rev_str}",
+                f"> - **Prueba Feynman:** {feyn_str}",
                 f"> - **Nivel máximo de pista usado:** {active['max_hint_level_used']}",
                 "",
             ]
         )
+
+    out.extend(["## Repasos SRS pendientes", ""])
+    if not srs_info["due_reviews"]:
+        out.append(
+            f"_Sin repasos vencidos hoy (próximos 7 días: {srs_info['upcoming_7d_count']})._"
+        )
+        out.append("")
+    else:
+        out.append("| Concepto | Atraso | Intervalo | Mastery | Próxima fecha |")
+        out.append("| :--- | :---: | :---: | :---: | :---: |")
+        for item in srs_info["due_reviews"]:
+            link = _obsidian_note_link(
+                item.get("theory_file", ""), f"`{item['concept_id']}` — {item['title']}"
+            )
+            atraso = "Hoy" if item["overdue_days"] == 0 else f"+{item['overdue_days']}d"
+            out.append(
+                f"| {link} | {atraso} | {item['interval_days']}d | "
+                f"{item['mastery_score']}% | `{item['next_review_date']}` |"
+            )
+        out.append("")
+
+    out.extend(["## Radar de anti-patrones", ""])
+    if not ep_info["patterns"]:
+        out.append("_Sin anti-patrones registrados todavía en `state/error_patterns.json`._")
+        out.append("")
+    else:
+        out.append("| ID | Estado | Categoría | Ocurrencias | Descripción | Conceptos |")
+        out.append("| :--- | :---: | :---: | :---: | :--- | :--- |")
+        for pat in ep_info["patterns"]:
+            rel = ", ".join(f"`{c}`" for c in pat.get("related_concepts", [])) or "—"
+            out.append(
+                f"| `{pat['id']}` | `{pat['status']}` | `{pat['category']}` | "
+                f"{pat['occurrences']} | {pat['description_es']} | {rel} |"
+            )
+        out.append("")
 
     out.extend(
         [
@@ -458,13 +583,14 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         out.append("_Aún no hay conceptos desbloqueados. Completa tu primer tema (test escrito + ejercicio en verde + revisión senior)._")
         out.append("")
     else:
-        out.append("| Concepto | Nivel | Mastery | Última práctica |")
-        out.append("| :--- | :---: | :---: | :---: |")
+        out.append("| Concepto | Nivel | Mastery | Feynman | Última práctica |")
+        out.append("| :--- | :---: | :---: | :---: | :---: |")
         for item in snapshot["unlocked_concepts"]:
             link = _obsidian_note_link(item["theory_file"], f"`{item['id']}` — {item['title']}")
+            feyn_icon = "✓" if item.get("feynman_passed") else "—"
             out.append(
                 f"| {link} | `{item['level']}` | {item['mastery_score']}% | "
-                f"`{item['last_practiced'] or '—'}` |"
+                f"{feyn_icon} | `{item['last_practiced'] or '—'}` |"
             )
         out.append("")
 
@@ -489,7 +615,8 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
             out.append("")
             for c in mod["concepts"]:
                 if c["status"] == "mastered":
-                    badge = f"[x] **Dominado ({c['mastery_score']}%)**"
+                    feyn_suffix = " · Feynman ✓" if c.get("feynman_passed") else ""
+                    badge = f"[x] **Dominado ({c['mastery_score']}%{feyn_suffix})**"
                 elif c["status"] == "in_progress":
                     badge = "[ ] _En progreso_"
                 else:
