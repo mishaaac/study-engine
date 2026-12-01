@@ -2,19 +2,20 @@
 name: ingest-books
 description: >-
   Ingest new or modified Markdown book chapters from libros_raw/ (source_mode:
-  books) OR build a canonical official syllabus from official_sources.yaml +
+  books) in two phases (Phase A full-batch atomic anti-teaser extraction +
+  Context7 verification; Phase B single global topological + 6-band syllabus
+  merge) OR build a canonical official syllabus from official_sources.yaml +
   Context7 MCP without local books (source_mode: official_only) into .ai_kb/
-  (syllabus.json, conceptos/*.md, and ingestion_log.json) using deterministic
-  SHA-256 detection, chapter-extractor (one chapter per call), targeted Context7
-  errata checks, and scripts/merge_syllabus.py without duplicating concepts or
-  altering state/progreso.json. Use when the user invokes /ingest-books or adds
-  chapters/books to libros_raw/.
+  without duplicating concepts or altering state/progreso.json. Use when the
+  user invokes /ingest-books or adds chapters/books to libros_raw/.
 ---
 
 # Ingest Books & Official Sources Skill (`/ingest-books`)
 
 Build or incrementally enrich Study Engine's private knowledge base (`.ai_kb/syllabus.json`, `.ai_kb/conceptos/*.md`, and `.ai_kb/ingestion_log.json` in `books` mode) supporting both:
-- **`source_mode: "books"`:** Strict **Map-Reduce (`chapter-extractor`, 1 chapter per call) + SHA-256 + targeted Context7 errata + deterministic multi-book merge**.
+- **`source_mode: "books"`:** Strict **Two-Phase Map-Reduce**:
+  - **Phase A (Full-Batch Extraction + Verification):** Sequential `chapter-extractor` (1 chapter per call) with atomic separation, anti-teaser filtering (`teaser: true`), and Context7 verification (scope, current vs. deprecated APIs, errata, and pedagogical level/band) staged as verified drafts in `.ai_kb/tmp/drafts/`.
+  - **Phase B (Single Global Assembly):** Once every pending chapter in the batch has completed Phase A, assemble `.ai_kb/syllabus.json` in a single global pass via `scripts/merge_syllabus.py` (deterministic anti-teaser exclusion, global topological sort over `prerequisites` + 6 pedagogical bands, safe cycle/external-prerequisite handling, incremental multi-book deduplication, and SHA-256 tracking).
 - **`source_mode: "official_only"` (Modo "Sin Libro"):** Canonical syllabus from **`official_sources.yaml` + Context7 MCP** merged deterministically via `scripts/merge_syllabus.py` **without requiring any files in `libros_raw/`**.
 
 ## Non-Negotiable Rules
@@ -113,19 +114,29 @@ Build or incrementally enrich Study Engine's private knowledge base (`.ai_kb/syl
      - **FAST EXIT — ZERO EXTRA WORK:** Stop immediately without calling `chapter-extractor`, without calling Context7 MCP, and without editing any files.
      - Report concisely in Spanish how many books and chapters are already `processed` and confirm that 0 new or modified files were detected.
 
-### 3. Sync Pending Hashes & Load Existing Syllabus Index (Multi-Book Deduplication)
+### 3. Sync Pending Hashes, Clean Staging Directory & Load Existing Syllabus Index
 - Only when `has_work == true`:
   1. Sync newly discovered `pending` / `modified` SHA-256 hashes into `.ai_kb/ingestion_log.json`:
      ```bash
      python3 scripts/check_books_format.py --sync-log --json
      ```
-  2. Check if `.ai_kb/syllabus.json` already exists. If it does:
+  2. **Hygiene of `.ai_kb/tmp/drafts/` (MANDATORY before starting Phase A):**
+     - Clear any stale draft files from previous runs before staging the new batch so old chapter drafts can never bleed into this ingestion:
+       ```bash
+       rm -rf .ai_kb/tmp/drafts && mkdir -p .ai_kb/tmp/drafts
+       ```
+  3. Check if `.ai_kb/syllabus.json` already exists. If it does:
      - Read `.ai_kb/syllabus.json` and build two compact reference lists for canonical ID reuse:
-       - `existing_concepts`: `["<id>: <title> [level=<level>, module=<module_id>]", ...]`
+       - `existing_concepts`: `["<id>: <title> [level=<level>, band=<pedagogical_band|auto>, module=<module_id>]", ...]`
        - `existing_modules`: `["<id>: <title> (level=<level>)", ...]`
      - Remember: when ingesting chapters from a **second (or Nth) book**, every overlapping topic MUST map to its exact existing canonical `id` (never invent synonyms like `slices-go` when `slices-basico` already exists!), while genuinely new topics receive clean new `kebab-case` IDs.
 
-### 4. Map Phase — Delegate Sequentially (1 Chapter per Subagent Call)
+---
+
+### Phase A — Full-Batch Extraction, Anti-Teaser Audit & Context7 Verification
+*(Never modify `.ai_kb/syllabus.json` during Phase A; extract and verify every pending chapter in the batch first.)*
+
+### 4. Phase A.1 (Map) — Delegate Sequentially (1 Chapter per Subagent Call)
 - Process `chapters_to_process` strictly **one chapter at a time** (sequentially, never batching multiple chapters into one invocation):
   - Invoke `chapter-extractor` via `invoke_subagent`:
     - `TypeName`: `"chapter-extractor"`
@@ -139,62 +150,69 @@ Build or incrementally enrich Study Engine's private knowledge base (`.ai_kb/syl
       - `technology_slug`: `<technology_slug>`
       - `target_version`: `<target_version>`
       - `focus`: `<focus>`
-      - `existing_concepts`: compact list from Step 3 (updated as earlier chapters in the same run introduce new IDs!)
+      - `existing_concepts`: compact list from Step 3 (updated as earlier chapters in this batch introduce new **non-teaser** IDs!)
       - `existing_modules`: compact list from Step 3
-      - Explicit instruction for multi-book ingestion: reuse exact `existing_concepts` IDs whenever the chapter revisits or deepens an already-indexed concept, setting `depth` (`basic|intermediate|advanced`) to reflect this chapter's depth.
+      - Explicit reminders:
+        1. Extract strictly **atomic** concepts (never bundle unrelated topics or mixed bands/levels into one concept).
+        2. Mark introductory panoramic mentions/demos with **`teaser: true`** + `teaser_reason_es` (do not inflate teasers into formal lessons).
+        3. Declare real conceptual `prerequisites` and `pedagogical_band` (`1..6`) for every concept.
+        4. Reuse exact `existing_concepts` IDs whenever the chapter revisits or deepens an already-indexed concept, setting `depth` (`basic|intermediate|advanced`) to reflect this chapter's depth.
   - Wait reactively for the subagent to reply (end your turn without polling).
   - **If `chapter-extractor` is not registered in the active session:** Do **not** read the raw chapter in the main agent context. Explain clearly in Spanish that Antigravity CLI needs a session reload to discover `.agents/agents/chapter-extractor.md`, and stop.
-  - Validate the JSON returned by `chapter-extractor` (`schema_version == 1`, non-empty `concepts`, valid `level`/`depth`/`recommended_practice_types`).
+  - Validate the JSON returned by `chapter-extractor` (`schema_version == 1`, `concepts` is a list — note that a chapter whose concepts are all `teaser: true` or `concepts: []` for a pure preface is **valid**, not an error — and every concept has valid `level`/`depth`/`recommended_practice_types`/`pedagogical_band` in `1..6` and boolean `teaser`).
     - If malformed, ask that subagent once via `send_message` to return strict valid JSON matching its contract.
     - If extraction still fails, record the chapter deterministically as `"error"` and continue with remaining chapters:
       ```bash
       python3 scripts/check_books_format.py --record-chapter --book <book> --chapter <chapter> --status error
       ```
+  - Immediately stage the raw chapter draft in `.ai_kb/tmp/drafts/<book_slug>__<chapter_stem>.json` (preserving deterministic naming order across the batch).
 
-### 5. Targeted Context7 Errata Verification (Version Diffs Only)
-- Execute this step **only** when `target_version` in `track.yaml` is non-empty **and** at least one extracted concept contains non-empty `version_sensitive_apis` (or the book's `edition_version_hint` indicates an older edition covering version-sensitive stdlib/language APIs).
-- **Keep Context7 usage minimal and strictly scoped to version errata:**
-  1. Resolve the official library ID **once** per `/ingest-books` run (preferring `context7_library` from `adapters/<technology_slug>.yaml` when present):
-     - Call `call_mcp_tool` with `ServerName: "context7"`, `ToolName: "resolve-library-id"`, `Arguments: {"libraryName": "<technology>", "query": "<technology> <target_version> official documentation and language/stdlib changes"}`.
-  2. Deduplicate flagged `version_sensitive_apis` across the newly extracted concepts and query **only** concrete version-sensitive topics via:
-     - `call_mcp_tool` with `ServerName: "context7"`, `ToolName: "query-docs"`, `Arguments: {"libraryId": "<resolved_id>", "query": "<focused single-topic version diff query for target_version>", "language": "<technology>"}`.
-  3. **Do not** query Context7 for timeless language basics and respect Context7's limit of at most 3 calls per topic.
-  4. Compare the book's claim against official docs for `target_version`. Only when a real deprecation, behavior change, or modern standard-library alternative exists, create a `context7_errata` entry (`checked_at`, `target_version`, `note`).
-  5. **Graceful fallback:** If Context7 MCP is unavailable or returns no authoritative match, continue smoothly with `"context7_errata": []` and note this transparently in the final Spanish report.
+### 5. Phase A.2 — Anti-Teaser Audit & Full-Batch Context7 Verification
+- After **all** chapters in `chapters_to_process` have been extracted into `.ai_kb/tmp/drafts/`:
+  1. **Atomic & Anti-Teaser Sanity Check (across all staged drafts):**
+     - Skip Context7 queries for any concept marked `teaser: true` (keep them marked `teaser: true` in the staged draft so `scripts/merge_syllabus.py` deterministically filters and reports them under `skipped_teasers`, without wasting Context7 tokens).
+     - If any formal (`teaser: false`) concept still bundles multiple unrelated topics/bands (e.g., HTTP + JSON + exceptions in a single node), split it into atomic concepts with explicit `prerequisites` and accurate `pedagogical_band` (`1..6`) before verification.
+  2. **Targeted Context7 Verification (`target_version` in `track.yaml`):**
+     - Execute when `target_version` is non-empty and there are formal (`teaser: false`) concepts in the batch that either flagged `version_sensitive_apis`, have an older `edition_version_hint`, or need confirmation of real scope / pedagogical level (`basic` / `intermediate` / `advanced`) against current official docs.
+     - Resolve the official library ID **once** per `/ingest-books` run (preferring `context7_library` from `adapters/<technology_slug>.yaml` when present):
+       - Call `call_mcp_tool` with `ServerName: "context7"`, `ToolName: "resolve-library-id"`, `Arguments: {"libraryName": "<technology>", "query": "<technology> <target_version> official documentation and language/stdlib changes"}`.
+     - Deduplicate flagged topics across all formal (`teaser: false`) concepts in the batch and query **only** concrete version/scope topics via:
+       - `call_mcp_tool` with `ServerName: "context7"`, `ToolName: "query-docs"`, `Arguments: {"libraryId": "<resolved_id>", "query": "<focused single-topic version/scope query for target_version>", "language": "<technology>"}`.
+     - **Do not** query Context7 for `teaser: true` items or timeless language basics, and respect Context7's limit of at most 3 calls per topic.
+     - Update the verified drafts in `.ai_kb/tmp/drafts/` with:
+       - Confirmed `level` (`basic|intermediate|advanced`) and `pedagogical_band` (`1..6`),
+       - Confirmed `context7_errata` entries (`checked_at`, `target_version`, `note`) wherever a real deprecation, behavior change, or modern standard-library alternative applies.
+     - **Graceful fallback:** If Context7 MCP is unavailable or returns no authoritative match, keep `"context7_errata": []` and note this transparently in the final Spanish report.
 
-### 6. Reduce Phase — Deterministic Merge into `.ai_kb/syllabus.json`, Enrich `.ai_kb/conceptos/*.md`, and Record Hashes
-1. **Stage extraction batch & merge deterministically via `scripts/merge_syllabus.py`:**
-   - Write the batch JSON to `.ai_kb/tmp/ingestion_batch.json`:
-     ```json
-     {
-       "schema_version": 1,
-       "technology_slug": "<technology_slug>",
-       "verified_target_version": "<target_version>",
-       "extractions": [ ... ],
-       "context7_errata_by_concept": {
-         "<concept_id>": [
-           {"checked_at": "YYYY-MM-DD", "target_version": "<target_version>", "note": "..."}
-         ]
-       }
-     }
-     ```
-   - Execute `scripts/merge_syllabus.py` (passing `--replace-source "<book>/<chapter>"` for every chapter whose incoming status was `"modified"`):
+---
+
+### Phase B — Global Assembly at the End of the Batch
+
+### 6. Phase B (Reduce) — Global Syllabus Merge, Concept Sheets, SHA-256 Log & Draft Cleanup
+1. **Single Global Merge via `scripts/merge_syllabus.py`:**
+   - Only after Phase A has completed for the **entire** batch, run `scripts/merge_syllabus.py` **once** over all verified drafts in `.ai_kb/tmp/drafts/` (passing `--replace-source "<book>/<chapter>"` for every chapter in this batch whose incoming status was `"modified"`):
      ```bash
      python3 scripts/merge_syllabus.py \
-       --input .ai_kb/tmp/ingestion_batch.json \
+       --input-dir .ai_kb/tmp/drafts \
        [--replace-source "<book>/<chapter>"] \
        --json
      ```
-   - Verify `ok == true` and note `created_concepts`, `merged_concepts`, `created_modules`, and `enriched_progressed_concepts`.
-   - If `merge_syllabus.py` rejects due to a prerequisite cycle or invalid reference, resolve the graph inconsistency in `.ai_kb/tmp/ingestion_batch.json` and re-run `scripts/merge_syllabus.py`.
+     *(Equivalent alternative: pass multiple `--input .ai_kb/tmp/drafts/<file>.json` flags or a consolidated `--input .ai_kb/tmp/ingestion_batch.json`.)*
+   - `scripts/merge_syllabus.py` deterministically:
+     - Excludes every `teaser: true` concept (reporting `skipped_teasers`) while allowing a previously teased ID to enter formally if covered with `teaser: false` in a later chapter or book.
+     - Scopes `--replace-source` strictly to `(book, chapter)` pairs present in the batch without stripping sources from unrelated prior chapters.
+     - Resolves cross-chapter prerequisites across the entire batch, cleans unresolved external/self prerequisites safely with structured `warnings`, breaks any dependency cycle deterministically without losing concepts, and globally sorts concepts + modules by **topological prerequisites + 6 pedagogical bands (`1..6`)** while preserving mastered progress order.
+   - Verify `ok == true` and note `created_concepts`, `merged_concepts`, `created_modules`, `skipped_teasers`, `warnings`, and `enriched_progressed_concepts`.
 
 2. **Create or incrementally enrich distilled concept sheets (`.ai_kb/conceptos/<concept_id>.md`):**
+   - Generate or update sheets **ONLY** for real concepts in `created_concepts` and `merged_concepts` (never create concept sheets for `skipped_teasers`).
    - **For every concept in `created_concepts`:** create `.ai_kb/conceptos/<concept_id>.md` (private AI knowledge, concise and original — never raw book dumps):
      ```markdown
      ---
      concept_id: "<id>"
      title: "<título en español>"
      level: "<basic|intermediate|advanced>"
+     pedagogical_band: <1..6>
      module_id: "<mod-NN-slug>"
      prerequisites:
        - "<prereq-id>"
@@ -236,7 +254,7 @@ Build or incrementally enrich Study Engine's private knowledge base (`.ai_kb/syl
        - Add a focused subsection `## Perspectiva adicional (<book_slug>)` when the additional source provides deeper mental models, trade-offs, or intermediate/advanced nuances.
 
 3. **Record every processed chapter deterministically in `.ai_kb/ingestion_log.json`:**
-   - For each successfully ingested chapter, execute:
+   - For each successfully ingested chapter in Phase A/B, execute:
      ```bash
      python3 scripts/check_books_format.py --record-chapter \
        --book "<book_slug>" \
@@ -246,7 +264,14 @@ Build or incrementally enrich Study Engine's private knowledge base (`.ai_kb/syl
        --book-title "<book_title_inferred>" \
        --edition-hint "<edition_version_hint>"
      ```
+   - Pass **only** the formal (non-teaser) concept IDs in `--concepts`. If a chapter contained only teasers (or was a pure preface), omit `--concepts` (or pass `--concepts ""`) so it is still recorded as `status: "processed"` with `extracted_concepts: []` and its SHA-256 hash — guaranteeing 0-token fast exit on subsequent `/ingest-books` runs.
    - Never hand-edit SHA-256 hashes in `.ai_kb/ingestion_log.json`.
+
+4. **Hygiene cleanup of `.ai_kb/tmp/drafts/` (MANDATORY after Phase B succeeds):**
+   - Once `merge_syllabus.py` and `--record-chapter` have succeeded for the batch, remove the temporary draft files so future runs start clean:
+     ```bash
+     rm -rf .ai_kb/tmp/drafts
+     ```
 
 ### 7. Post-Verification, Optional Canvas Sync & Spanish Report
 1. Validate `.ai_kb/syllabus.json` and `.ai_kb/ingestion_log.json` deterministically:
@@ -261,5 +286,6 @@ Build or incrementally enrich Study Engine's private knowledge base (`.ai_kb/syl
 3. Present a concise, encouraging summary to the student in **Spanish**:
    - Books and chapters processed (`processed`, `modified`, `error`).
    - Concepts **created** vs. **enriched from multiple books without duplicates** (`merged_concepts`), noting explicitly that `state/progreso.json` remained 100% intact (`enriched_progressed_concepts`).
-   - Key Context7 errata verified for `target_version` (or transparent warning if Context7 was unavailable).
-   - Confirmation that SHA-256 hashes were saved so re-running `/ingest-books` without changes exits immediately with 0 reprocessing.
+   - Introductory **teasers omitted** (`skipped_teasers`) so advanced topics never jump ahead of fundamentals, plus any topological/prerequisite `warnings` resolved deterministically.
+   - Key Context7 errata and version confirmations for `target_version` (or transparent warning if Context7 was unavailable).
+   - Confirmation that SHA-256 hashes were saved and `.ai_kb/tmp/drafts/` cleaned so re-running `/ingest-books` without changes exits immediately with 0 reprocessing.

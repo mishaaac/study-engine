@@ -84,6 +84,7 @@ Cerebro estructurado de la IA (Fase 1 y fusión incremental en Fase 3). Un conce
       "title": "Slices: longitud, capacidad y uso diario",
       "module_id": "mod-01-fundamentos",
       "level": "basic",
+      "pedagogical_band": 4,
       "order": 3,
       "prerequisites": ["variables-y-tipos", "arrays-basico"],
       "kb_file": ".ai_kb/conceptos/slices-basico.md",
@@ -111,6 +112,15 @@ Cerebro estructurado de la IA (Fase 1 y fusión incremental en Fase 3). Un conce
 
 Valores válidos de `level`: `"basic"`, `"intermediate"`, `"advanced"`.
 Valores válidos de `recommended_practice_types`: `"isolated"`, `"combined"`, `"algorithm"`, `"debug"`, `"local_project"`, `"github_project"`.
+Valores válidos de `pedagogical_band` (**opcional v1.1, retrocompatible**): entero del `1` al `6`:
+1. `1`: Entorno y sintaxis mínima
+2. `2`: Variables, tipos, booleanos y operadores
+3. `3`: Control de flujo (`if`, `for`, `while`, `switch`)
+4. `4`: Colecciones (listas, diccionarios, slices, maps, structs)
+5. `5`: Funciones y módulos
+6. `6`: Errores/excepciones, archivos, HTTP/APIs y concurrencia
+
+> **Retrocompatibilidad (v1.1 Bloque 2):** `pedagogical_band` en `.ai_kb/syllabus.json` y los campos `teaser` (`boolean`, por defecto `false`), `teaser_reason_es` (`string`) y `pedagogical_band` (`1..6`) en borradores de `chapter-extractor` son **opcionales**. Si un `syllabus.json` v1.0 o un borrador legacy los omite, `scripts/merge_syllabus.py` infiere determinísticamente la banda pedagógica por fallback (`infer_pedagogical_band`) y aplica el ordenamiento topológico global sin romper tracks existentes. Los conceptos marcados con `teaser: true` nunca ingresan a `.ai_kb/syllabus.json`, pero pueden incorporarse formalmente (`teaser: false`) cuando aparecen enseñados en un capítulo o libro posterior.
 
 ---
 
