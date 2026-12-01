@@ -41,6 +41,7 @@ from doctor import (  # noqa: E402
     audit_mascot_svg_file,
     check_gitignore,
     check_workspace_guard,
+    parse_adapter_yaml,
     parse_simple_yaml,
     validate_adapter_data,
 )
@@ -198,8 +199,8 @@ def validate_adapters(repo_root: Path) -> ValidationCheck:
     errors: list[str] = []
     for af in all_yaml:
         try:
-            adata = parse_simple_yaml(af)
-        except (OSError, UnicodeDecodeError) as exc:
+            adata = parse_adapter_yaml(af)
+        except (OSError, UnicodeDecodeError, ValueError, OfficialSourcesError) as exc:
             errors.append(f"{af.name}: {exc}")
             continue
         errs = validate_adapter_data(adata, expected_slug=af.stem)

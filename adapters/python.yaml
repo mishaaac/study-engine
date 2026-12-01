@@ -9,3 +9,66 @@ lint_cmd: "python3 -m compileall -q ."
 optional_lint_cmd: "ruff check ."
 context7_library: "python/cpython"
 official_docs_url: "https://docs.python.org/3/"
+
+# Optional v1.1 deterministic concept boundary guards (0 tokens, backward-compatible).
+concept_guards:
+  - id: "control_flow_if"
+    category: "control_flow"
+    description_es: "Condicionales (if/elif/match)"
+    unlock_any_keywords: ["control-de-flujo", "control-flujo", "control-flow", "condicional", "if-else", "match"]
+    exclude_in_test_files: true
+    patterns:
+      - '^\s*(?:\bif\b|\belif\b)\s+.+:'
+      - '^\s*\bmatch\b\s+.+:'
+  - id: "control_flow_loops"
+    category: "control_flow"
+    description_es: "Bucles (for / while)"
+    unlock_any_keywords: ["control-de-flujo", "control-flujo", "control-flow", "bucle", "loop", "iteracion", "comprension"]
+    exclude_in_test_files: true
+    patterns:
+      - '^\s*(?:\bfor\b|\bwhile\b)\s+.+:'
+  - id: "exceptions"
+    category: "control_flow"
+    description_es: "Manejo de excepciones (try/except/raise)"
+    unlock_any_keywords: ["excepcion", "exception", "error", "try-except"]
+    exclude_in_test_files: true
+    patterns:
+      - '^\s*\btry\b\s*:'
+      - '^\s*\bexcept\b(?:\s+[^:]+)?\s*:'
+      - '\braise\b\s+[A-Za-z_]'
+  - id: "functions"
+    category: "functions"
+    description_es: "Definición de funciones (def)"
+    unlock_any_keywords: ["funcion", "function", "metodo", "method", "clase", "class"]
+    exclude_in_test_files: true
+    patterns:
+      - '^\s*\bdef\b\s+[A-Za-z_][A-Za-z0-9_]*\s*\('
+  - id: "classes"
+    category: "types"
+    description_es: "Clases y dataclasses (class)"
+    unlock_any_keywords: ["clase", "class", "dataclass", "poo", "oop"]
+    exclude_in_test_files: true
+    patterns:
+      - '^\s*\bclass\b\s+[A-Za-z_][A-Za-z0-9_]*'
+  - id: "generators"
+    category: "iterators"
+    description_es: "Generadores (yield)"
+    unlock_any_keywords: ["generador", "generator", "comprension", "iterador", "yield"]
+    exclude_in_test_files: false
+    patterns:
+      - '\byield\b'
+  - id: "decorators"
+    category: "patterns"
+    description_es: "Decoradores (@decorador)"
+    unlock_any_keywords: ["decorador", "decorator", "dataclass", "closure"]
+    exclude_in_test_files: true
+    patterns:
+      - '^\s*@[A-Za-z_][A-Za-z0-9_.]*'
+  - id: "async_await"
+    category: "concurrency"
+    description_es: "Programación asíncrona (async def / await)"
+    unlock_any_keywords: ["async", "asyncio", "concurren"]
+    exclude_in_test_files: false
+    patterns:
+      - '\basync\b\s+\bdef\b'
+      - '\bawait\b\s+'

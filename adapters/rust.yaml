@@ -9,3 +9,64 @@ lint_cmd: "cargo clippy --no-deps"
 optional_lint_cmd: "cargo clippy --all-targets -- -D warnings"
 context7_library: "rust-lang/rust"
 official_docs_url: "https://doc.rust-lang.org/book/"
+
+# Optional v1.1 deterministic concept boundary guards (0 tokens, backward-compatible).
+concept_guards:
+  - id: "control_flow_if"
+    category: "control_flow"
+    description_es: "Condicionales y pattern matching (if/match)"
+    unlock_any_keywords: ["control-de-flujo", "control-flujo", "control-flow", "condicional", "pattern-matching", "match"]
+    exclude_in_test_files: true
+    patterns:
+      - '\bif\b\s+.+\{'
+      - '\bmatch\b\s+.+\{'
+  - id: "control_flow_loops"
+    category: "control_flow"
+    description_es: "Bucles (for / while / loop)"
+    unlock_any_keywords: ["control-de-flujo", "control-flujo", "control-flow", "bucle", "loop", "iterador"]
+    exclude_in_test_files: true
+    patterns:
+      - '\bfor\b\s+.+\bin\b'
+      - '\bwhile\b\s+.+\{'
+      - '\bloop\b\s*\{'
+  - id: "structs"
+    category: "types"
+    description_es: "Structs (struct)"
+    unlock_any_keywords: ["struct", "estructura", "metodo", "impl"]
+    exclude_in_test_files: false
+    patterns:
+      - '\bstruct\b\s+[A-Za-z_][A-Za-z0-9_]*'
+  - id: "enums"
+    category: "types"
+    description_es: "Enums algebraicos (enum)"
+    unlock_any_keywords: ["enum", "pattern-matching"]
+    exclude_in_test_files: false
+    patterns:
+      - '\benum\b\s+[A-Za-z_][A-Za-z0-9_]*'
+  - id: "collections"
+    category: "collections"
+    description_es: "Colecciones en heap (Vec<T>, vec!, HashMap)"
+    unlock_any_keywords: ["coleccion", "collection", "vec", "hashmap"]
+    exclude_in_test_files: false
+    patterns:
+      - '\bVec\b\s*<'
+      - '\bvec!'
+      - '\bHashMap\b\s*<'
+  - id: "traits_generics"
+    category: "generics"
+    description_es: "Traits y genéricos (trait)"
+    unlock_any_keywords: ["trait", "generic", "generico"]
+    exclude_in_test_files: false
+    patterns:
+      - '\btrait\b\s+[A-Za-z_]'
+  - id: "concurrency"
+    category: "concurrency"
+    description_es: "Concurrencia (Arc, Mutex, thread::spawn, mpsc, async fn)"
+    unlock_any_keywords: ["concurren", "async", "thread", "canal"]
+    exclude_in_test_files: false
+    patterns:
+      - '\bArc::'
+      - '\bMutex::'
+      - '\bthread::spawn\b'
+      - '\bmpsc::'
+      - '\basync\b\s+\bfn\b'

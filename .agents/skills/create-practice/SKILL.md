@@ -15,7 +15,8 @@ Orchestrate practice creation with strict pedagogical calibration, an independen
 ## Non-Negotiable Rules
 - **Spanish for the student:** All conversation, modality options, `README.md`, and audit summaries must be in **Spanish** (professor tone).
 - **Mandatory written quiz gate:** Never create a practice unless `concepts[active_concept].written_quiz_passed == true` in `state/progreso.json`.
-- **Zero concept leakage:** Exercises (`README.md`, starter code, and tests) may ONLY rely on `active_concept + unlocked_concepts`.
+- **Zero concept leakage & explicit control-flow lock:** Exercises (`README.md`, starter code, and tests) may ONLY rely on `active_concept + unlocked_concepts`. If control flow / conditionals / exception handling is NOT yet unlocked, reject any exercise whose natural solution requires `if`, `for`, `while`, `switch`, or `try/except`.
+- **README & basic-test quality (v1.1):** Require clean unchecked `- [ ]` boxes in *Criterios de aceptación* (never `[x]`), zero verbatim duplication of expected-output blocks between *Contrato técnico* and *Ejemplos*, and compact non-fragile `stdout` (`clave=valor`, 6–10 lines max) or direct variable/constant assertions in `basic` exercises without functions.
 - **Specify the *what*, never the *how* (`no_implementation_recipe: true`):** Never dictate algorithmic recipes or internal control-flow structures in `README.md`.
 - **Progressive scaffolding by level & modality:**
   - `debug`: symptom-only README + complete broken starter (zero `TODO`/`FIXME`/`BUG` comments) + reproducing tests (or invoke `/debug-kata` directly).
@@ -84,6 +85,11 @@ Note `next_prefix`, `target_subdir`, and `existing_folders`.
    - Wait reactively for the subagent's strict JSON Practice Manifest.
    - If `exercise-generator` or `readme-validator` is not registered in the active session, explain clearly in Spanish that Antigravity CLI needs a session reload to discover `.agents/agents/exercise-generator.md` and `.agents/agents/readme-validator.md`, and stop.
 2. Parse the returned JSON and save it to `.ai_kb/tmp/practice_manifest.json` using `write_file`.
+   - Immediately run the 0-token deterministic pre-check:
+     ```bash
+     python3 scripts/check_concept_bounds.py manifest --manifest .ai_kb/tmp/practice_manifest.json --json
+     ```
+     Include any reported `readme_issues` or `concept_violations` in the prompt to `readme-validator` (they are also enforced deterministically by `scripts/scaffold_practice.py`).
 3. Invoke `readme-validator` via `invoke_subagent` (clean independent context!):
    - `TypeName`: `"readme-validator"`
    - `Role`: `"README Validator (<concept_id> - R1)"`

@@ -15,7 +15,7 @@ Design and materialize a realistic **code-reading and debugging kata** inside `p
 
 ## Non-Negotiable Rules
 - **Spanish for the student:** All conversation, `README.md`, and audit summaries must be in **Spanish** (warm professor tone).
-- **Zero concept leakage:** The broken starter code, the bug itself, the fix, and the student-facing API tested MUST stay 100% inside `target_concept + unlocked_concepts`.
+- **Zero concept leakage & explicit control-flow lock:** The broken starter code, the bug itself, the fix, and the student-facing API tested MUST stay 100% inside `target_concept + unlocked_concepts` (never require `if`/`for`/`try` before control flow or exceptions are unlocked). Acceptance criteria in `README.md` MUST use unchecked `- [ ]` boxes and avoid duplicating expected-output blocks.
 - **Symptom-only rule (ZERO SPOILERS):**
   - `README.md` MUST contain **ONLY**: brief realistic context, **Síntoma observado**, **Cómo reproducirlo** (exact offline `test_command`), **Comportamiento esperado** (concrete cases), **Conceptos permitidos**, and **Criterios de aceptación**.
   - **FORBIDDEN in `README.md`:** naming the root cause, hinting which line/variable/operator is broken, or prescribing how to fix it (`no_implementation_recipe: true`, `debug_symptom_only: true`).
@@ -66,6 +66,7 @@ Note `next_prefix`, `target_subdir` (`"01-ejercicios"`), and `existing_folders`.
      - Explicit reminder: **symptom-only README (no root-cause spoilers, no implementation recipe) + complete broken starter with ZERO `TODO`/`FIXME`/`BUG`/`HACK` comments + offline failing tests**.
      - `round`: `1`
    - Wait reactively for the strict JSON Practice Manifest and save it to `.ai_kb/tmp/practice_manifest.json`.
+   - Run the 0-token deterministic pre-check (`python3 scripts/check_concept_bounds.py manifest --manifest .ai_kb/tmp/practice_manifest.json --json`) and pass any findings into `readme-validator`.
 2. Invoke `readme-validator` via `invoke_subagent` (clean independent context!):
    - `TypeName`: `"readme-validator"`
    - `Role`: `"Debug Kata Validator (<target_concept> - R1)"`

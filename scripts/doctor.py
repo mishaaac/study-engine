@@ -33,7 +33,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from official_sources import OfficialSourcesError, load_official_sources  # noqa: E402
+from official_sources import OfficialSourcesError, load_official_sources, parse_yaml_text  # noqa: E402
 from rewards import RewardsError, load_rewards  # noqa: E402
 
 REQUIRED_ADAPTER_KEYS: tuple[str, ...] = (
@@ -231,6 +231,15 @@ def parse_simple_yaml(path: Path) -> dict[str, Any]:
             data[current_section][key] = parsed_val
 
     return data
+
+
+def parse_adapter_yaml(path: Path) -> dict[str, Any]:
+    """Parse an adapter YAML file supporting optional nested sections like concept_guards."""
+    text = path.read_text(encoding="utf-8")
+    parsed = parse_yaml_text(text)
+    if not isinstance(parsed, dict):
+        raise ValueError(f"El adaptador '{path.name}' debe ser un mapeo YAML en la raíz.")
+    return parsed
 
 
 def _run_cmd(
@@ -670,7 +679,16 @@ def check_track_and_runtime(repo_root: Path) -> CheckResult:
                 detail=f"track.yaml apunta al adaptador inexistente '{adapter_rel}'.",
                 hint="Corrige la clave 'adapter' en track.yaml o crea el adaptador en adapters/.",
             )
-        adapter_data = parse_simple_yaml(adapter_path)
+        try:
+            adapter_data = parse_adapter_yaml(adapter_path)
+        except (OSError, UnicodeDecodeError, ValueError, OfficialSourcesError) as exc:
+            return CheckResult(
+                id="target_runtime",
+                name=f"Runtime objetivo ({tech_name or tech_slug})",
+                status="FAIL",
+                detail=f"Error leyendo el adaptador '{adapter_rel}': {exc}",
+                hint="Corrige la sintaxis YAML del adaptador en adapters/.",
+            )
         version_cmd = str(adapter_data.get("version_cmd", "")).strip()
         if version_cmd:
             candidate_cmds.append(shlex.split(version_cmd))
@@ -770,6 +788,65 @@ def validate_adapter_data(
         if re.search(r"\bcargo\s+fmt\b", cmd_str) and "--check" not in cmd_str:
             errors.append(f"{cmd_key} debe incluir '--check' para no modificar archivos del alumno.")
 
+    # Optional v1.1 deterministic concept_guards validation (strictly backward-compatible)
+    guards = adapter_data.get("concept_guards")
+    if guards is not None:
+        if not isinstance(guards, list):
+            errors.append("La clave opcional 'concept_guards' debe ser una lista YAML.")
+        else:
+            seen_guard_ids: set[str] = set()
+            for idx, item in enumerate(guards, start=1):
+                if not isinstance(item, dict):
+                    errors.append(f"concept_guards[{idx}] debe ser un mapeo YAML.")
+                    continue
+                gid = item.get("id")
+                if not isinstance(gid, str) or not gid.strip():
+                    errors.append(f"concept_guards[{idx}] requiere 'id' no vacío.")
+                elif gid.strip() in seen_guard_ids:
+                    errors.append(f"concept_guards contiene id duplicado: {gid.strip()!r}.")
+                else:
+                    seen_guard_ids.add(gid.strip())
+
+                desc = item.get("description_es")
+                if not isinstance(desc, str) or not desc.strip():
+                    errors.append(f"concept_guards[{idx}] requiere 'description_es' no vacío.")
+
+                cat = item.get("category")
+                if cat is not None and (not isinstance(cat, str) or not cat.strip()):
+                    errors.append(f"concept_guards[{idx}].category debe ser un texto no vacío.")
+
+                excl = item.get("exclude_in_test_files")
+                if excl is not None and not isinstance(excl, bool):
+                    errors.append(f"concept_guards[{idx}].exclude_in_test_files debe ser booleano.")
+
+                keywords = item.get("unlock_any_keywords")
+                if (
+                    not isinstance(keywords, list)
+                    or not keywords
+                    or any(not isinstance(k, str) or not k.strip() for k in keywords)
+                ):
+                    errors.append(
+                        f"concept_guards[{idx}] requiere 'unlock_any_keywords' como lista no vacía de textos."
+                    )
+
+                patterns = item.get("patterns")
+                if (
+                    not isinstance(patterns, list)
+                    or not patterns
+                    or any(not isinstance(p, str) or not p.strip() for p in patterns)
+                ):
+                    errors.append(
+                        f"concept_guards[{idx}] requiere 'patterns' como lista no vacía de expresiones regulares."
+                    )
+                else:
+                    for p_idx, pat in enumerate(patterns, start=1):
+                        try:
+                            re.compile(pat)
+                        except re.error as exc:
+                            errors.append(
+                                f"concept_guards[{idx}].patterns[{p_idx}] regex inválido ({pat!r}): {exc}."
+                            )
+
     return errors
 
 
@@ -791,8 +868,8 @@ def check_adapter_toolchain(repo_root: Path) -> CheckResult:
     valid_slugs: list[str] = []
     for af in adapter_files:
         try:
-            adata = parse_simple_yaml(af)
-        except OSError as exc:
+            adata = parse_adapter_yaml(af)
+        except (OSError, UnicodeDecodeError, ValueError, OfficialSourcesError) as exc:
             broken_bundled.append(f"{af.name}: {exc}")
             continue
         errs = validate_adapter_data(adata, expected_slug=af.stem)
@@ -859,7 +936,16 @@ def check_adapter_toolchain(repo_root: Path) -> CheckResult:
             hint="Verifica la ruta de 'adapter' en track.yaml.",
         )
 
-    adapter_data = parse_simple_yaml(adapter_path)
+    try:
+        adapter_data = parse_adapter_yaml(adapter_path)
+    except (OSError, UnicodeDecodeError, ValueError, OfficialSourcesError) as exc:
+        return CheckResult(
+            id="ecosystem_adapter",
+            name=f"Adaptador de ecosistema ({adapter_rel})",
+            status="FAIL",
+            detail=f"No se pudo parsear '{adapter_rel}': {exc}",
+            hint="Corrige la sintaxis YAML del adaptador en adapters/.",
+        )
     errs = validate_adapter_data(adapter_data, expected_slug=adapter_path.stem)
     if errs:
         return CheckResult(

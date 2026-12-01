@@ -14,7 +14,8 @@ Deliver the daily theory block in **Spanish (warm, structured professor tone)** 
 
 ## Non-Negotiable Rules
 - **Spanish for the student:** All conversation, the theory note in `vault/01-Bloques-Teoricos/`, written quiz questions, feedback, and analogies must be in **Spanish**, keeping standard English programming terminology where translating introduces ambiguity (*slice*, *closure*, *goroutine*, *struct*, *trait*, etc.).
-- **Zero concept leakage:** Every explanation, code example, and written quiz question MUST strictly rely only on the active concept plus `unlocked_concepts` from `state/progreso.json`. Never require or introduce future concepts.
+- **Zero concept leakage & strict note anchoring:** Every explanation, code example, written quiz question, and SRS warmup micro-question MUST strictly rely only on `active_concept` + `unlocked_concepts` from `state/progreso.json` **AND** what is actually covered in the real theory note(s) inside `vault/01-Bloques-Teoricos/<NN>-<concept_id>.md`. Never introduce collections, control flow, concurrency, structs/classes, or APIs absent from that note or outside `unlocked_concepts`.
+- **Mandatory pre-quiz boundary audit (v1.1):** Before delivering written quiz or SRS review questions to the student, stage the draft in `.ai_kb/tmp/quiz_draft.md`, run the 0-token deterministic guard (`python3 scripts/check_concept_bounds.py quiz --input .ai_kb/tmp/quiz_draft.md --concept "<concept_id>" --json`), and audit it with the lightweight `quiz-validator` subagent (`tools: [read_file]`).
 - **Deterministic state only:** Never hand-edit `state/progreso.json`. Always use `scripts/update_mastery.py` for selection, lesson registration, and recording quiz results.
 - **Strict workspace boundaries:** Never read `libros_raw/` directly during `/next-lesson` (use `.ai_kb/syllabus.json` and `.ai_kb/conceptos/<id>.md`), and never write inside `practica/` or `libros_raw/`.
 - **Obsidian Markdown-first:** Use only standard Markdown, YAML Properties (`docs/02-SCHEMAS.md` Section 7), and native Obsidian Callouts — zero community plugins.
@@ -92,14 +93,26 @@ python3 scripts/update_mastery.py start-lesson \
 Verify `ok == true`.
 
 ### 5. Present Lesson & Run the Mandatory Written Quiz
-1. Present a concise, encouraging Spanish introduction to the lesson with a clickable link to open `<theory_file>` in Obsidian (remind them to read the note calmly first if they prefer).
-2. Immediately deliver the **Test escrito obligatorio** directly in the chat:
-   - **3 to 4 short, high-signal questions in Spanish** covering:
+1. **Strict pre-quiz ground-truth read & boundary validation (MANDATORY for both written quizzes and SRS warmup reviews):**
+   - Read `state/progreso.json` (`unlocked_concepts`, `active_concept`, `current_level`) **and** read the real theory note in `vault/01-Bloques-Teoricos/` (`<theory_file>`) before drafting any question — do NOT introduce collections (`[]int`, `map[...]`, etc.), control flow (`if`/`for`/`try`), concurrency, or APIs absent from that note or outside `active_concept + unlocked_concepts`.
+   - Draft **3 to 4 short, high-signal questions in Spanish** covering:
      1. Mental model / "explain in your own words".
-     2. Predict/trace behavior of a tiny snippet strictly using `active_concept + unlocked_concepts`.
-     3. Spot a common pitfall or choose the right idiom for `target_version`.
-   - Remind the student clearly: this written quiz is mandatory before unlocking `/create-practice` (no coding in `practica/` yet).
-3. Wait for the student's answers.
+     2. Predict/trace behavior of a tiny snippet strictly using `active_concept + unlocked_concepts` and constructs present in `<theory_file>`.
+     3. Spot a common pitfall or choose the right idiom for `target_version` taught in `<theory_file>`.
+   - Save the draft questions to `.ai_kb/tmp/quiz_draft.md` using `write_file` and run the 0-token deterministic filter:
+     ```bash
+     python3 scripts/check_concept_bounds.py quiz \
+       --input .ai_kb/tmp/quiz_draft.md \
+       --concept "<concept_id>" \
+       --json
+     ```
+     If it reports any `concept_violations`, rewrite the offending snippet immediately before invoking the subagent.
+   - Delegate the draft to the lightweight `quiz-validator` subagent (`invoke_subagent`, `TypeName: "quiz-validator"`, `Role: "Quiz Validator (<concept_id>)"`, `Workspace: "inherit"`) passing `.ai_kb/tmp/quiz_draft.md`, `mode: "written_quiz"` (or `"srs_review"` during SRS warmups), `target_concepts: ["<concept_id>"]`, and `<theory_file>`.
+     - If `approved == false`, apply `fix_instructions` to rewrite the flagged question(s) and re-validate once (max 1 retry).
+     - If `quiz-validator` is not yet registered in the active session, still strictly enforce the deterministic `check_concept_bounds.py quiz` result plus manual check against `<theory_file>` and `unlocked_concepts`.
+2. Present a concise, encouraging Spanish introduction to the lesson with a clickable link to open `<theory_file>` in Obsidian (remind them to read the note calmly first if they prefer).
+3. Immediately deliver the validated **Test escrito obligatorio** directly in the chat and remind the student clearly that this written quiz is mandatory before unlocking `/create-practice` (no coding in `practica/` yet).
+4. Wait for the student's answers.
 
 ### 6. Evaluate Written Quiz & Persist Outcome
 When the student responds:

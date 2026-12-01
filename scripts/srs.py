@@ -508,9 +508,10 @@ def build_session_hook_output(
             overdue = item["overdue_days"]
             overdue_txt = "vence hoy" if overdue == 0 else f"atrasado {overdue} día(s)"
             draft_note = " [carta en borrador: recupera ≥90% con SRS]" if item["mastery_score"] < 90 else ""
+            theory_note = f", nota={item['theory_file']}" if item.get("theory_file") else ""
             lines.append(
                 f"- {item['concept_id']} ({item['title']}): {overdue_txt}, "
-                f"mastery={item['mastery_score']}%, intervalo={item['interval_days']}d{draft_note}"
+                f"mastery={item['mastery_score']}%, intervalo={item['interval_days']}d{theory_note}{draft_note}"
             )
         if len(due) > len(top_items):
             lines.append(f"- ... y {len(due) - len(top_items)} repaso(s) adicional(es).")
@@ -523,7 +524,14 @@ def build_session_hook_output(
         lines.append(
             "Instrucción para el tutor: al responder al alumno en español, menciona brevemente estos "
             "repasos vencidos y ofrece un calentamiento rápido de 2 minutos (1-2 preguntas conceptuales "
-            "o /debug-kata) antes de seguir con el tema nuevo; si el alumno acepta, registra el resultado "
+            "o /debug-kata) antes de seguir con el tema nuevo. "
+            "CANDADO DE FRONTERA OBLIGATORIO: antes de redactar micro-preguntas de repaso SRS, lee "
+            "unlocked_concepts en state/progreso.json Y la nota real en vault/01-Bloques-Teoricos/ "
+            "de cada concepto vencido (prohibido introducir colecciones, control de flujo, concurrencia "
+            "ni APIs ausentes en esa nota o fuera de unlocked_concepts), y valida el borrador con "
+            "'python3 scripts/check_concept_bounds.py quiz --input .ai_kb/tmp/quiz_draft.md --concept <id> --json' "
+            "y el subagente 'quiz-validator'. "
+            "Si el alumno acepta y responde, registra el resultado "
             "con 'python3 scripts/srs.py review --concept <id> --quality <0..5> --json'."
             f"{extra_labyrinth} "
             "No bloquees al alumno si prefiere continuar directo con su comando."

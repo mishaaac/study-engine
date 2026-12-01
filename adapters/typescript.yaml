@@ -9,3 +9,47 @@ lint_cmd: "tsc --noEmit"
 optional_lint_cmd: "eslint ."
 context7_library: "microsoft/typescript"
 official_docs_url: "https://www.typescriptlang.org/docs/"
+
+# Optional v1.1 deterministic concept boundary guards (0 tokens, backward-compatible).
+concept_guards:
+  - id: "control_flow_if"
+    category: "control_flow"
+    description_es: "Condicionales (if/switch)"
+    unlock_any_keywords: ["control-de-flujo", "control-flujo", "control-flow", "condicional", "narrowing", "if-else", "switch"]
+    exclude_in_test_files: true
+    patterns:
+      - '\bif\b\s*\('
+      - '\bswitch\b\s*\('
+  - id: "control_flow_loops"
+    category: "control_flow"
+    description_es: "Bucles (for / while)"
+    unlock_any_keywords: ["control-de-flujo", "control-flujo", "control-flow", "bucle", "loop", "array", "iteracion"]
+    exclude_in_test_files: true
+    patterns:
+      - '\bfor\b\s*\('
+      - '\bwhile\b\s*\('
+  - id: "exceptions"
+    category: "control_flow"
+    description_es: "Manejo de excepciones (try/catch/throw)"
+    unlock_any_keywords: ["error", "excepcion", "exception", "catch", "manejo-errores"]
+    exclude_in_test_files: true
+    patterns:
+      - '\btry\b\s*\{'
+      - '\bcatch\b\s*\('
+      - '\bthrow\b\s+'
+  - id: "classes"
+    category: "types"
+    description_es: "Clases (class)"
+    unlock_any_keywords: ["clase", "class", "oop", "poo"]
+    exclude_in_test_files: false
+    patterns:
+      - '\bclass\b\s+[A-Za-z_][A-Za-z0-9_]*'
+  - id: "async_await"
+    category: "concurrency"
+    description_es: "Asincronía (async/await/Promise)"
+    unlock_any_keywords: ["async", "asincron", "promise"]
+    exclude_in_test_files: false
+    patterns:
+      - '\basync\b\s+(?:\bfunction\b|\()'
+      - '\bawait\b\s+'
+      - '\bPromise\b\s*<'

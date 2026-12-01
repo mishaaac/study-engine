@@ -38,7 +38,7 @@ Guide the student through Study Engine's 4-tier deterministic reward system (**E
    - If invoked with no arguments (`/labyrinth`): present a clean Spanish overview of all 4 tiers (highlighting clickable `file://` link to `infografias/index.html` if compiled) and offer actionable next choices (via `ask_question` when multiple actions are available), including creating/regenerating the track's SVG mascot pack.
 
 ### 2. Mode A — Compile Collectible Concept Card (Level 1)
-1. Confirm `rewards.cards[<concept_id>].status` is `"unlocked"` or `"compiled"` (if `"draft_locked"`, explain warmly in Spanish why it is locked at `85%`/`70%` and offer a quick independent SRS review right now to recover to `95%`/`100%` via `scripts/srs.py review --quality 4|5`!).
+1. Confirm `rewards.cards[<concept_id>].status` is `"unlocked"` or `"compiled"` (if `"draft_locked"`, explain warmly in Spanish why it is locked at `85%`/`70%` and offer a quick independent SRS review right now to recover to `95%`/`100%` via `scripts/srs.py review --quality 4|5` — anchoring the 1–2 SRS micro-questions strictly to `unlocked_concepts` in `state/progreso.json` + the real theory note in `vault/01-Bloques-Teoricos/` and auditing them with `scripts/check_concept_bounds.py quiz` and `quiz-validator` first!).
 2. Read `.ai_kb/conceptos/<concept_id>.md` and `vault/01-Bloques-Teoricos/...` (if present).
 3. Choose the best mascot pose for the concept:
    - Base poses (all languages & custom packs): `"professor"`, `"pointer"`, `"warning"`, `"celebrate"`.

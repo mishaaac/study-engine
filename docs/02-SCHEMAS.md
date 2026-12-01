@@ -235,8 +235,19 @@ lint_cmd: "go vet ./..."
 optional_lint_cmd: "golangci-lint run"
 context7_library: "golang/go"
 official_docs_url: "[https://go.dev/doc/](https://go.dev/doc/)"
+# Opcional (v1.1, retrocompatible: omitir equivale a []):
+concept_guards:
+  - id: "slices"
+    category: "collections"
+    description_es: "Slices ([]T, make([]...), append)"
+    unlock_any_keywords: ["slice", "coleccion", "collection"]
+    exclude_in_test_files: false
+    patterns:
+      - '\[\]\s*[A-Za-z_][A-Za-z0-9_.*]*'
 
 ```
+
+> **Retrocompatibilidad (`concept_guards`):** la sección `concept_guards` es **opcional**. Si un adaptador previo o personalizado no la define, `scripts/doctor.py`, `scripts/validate_repo.py`, `scripts/check_concept_bounds.py` y `scripts/scaffold_practice.py` funcionan sin errores tratando la lista como `[]`.
 
 ---
 

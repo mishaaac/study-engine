@@ -49,6 +49,12 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from check_concept_bounds import (  # noqa: E402
+    audit_practice_manifest,
+    load_adapter_guards,
+    load_concept_titles,
+    resolve_adapter_path,
+)
 from update_mastery import StateError, load_progress  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -413,7 +419,7 @@ def _validate_validator_report(
         )
 
 
-def _verify_written_quiz_gate(repo_root: Path, concept_id: str) -> None:
+def _verify_written_quiz_gate(repo_root: Path, concept_id: str) -> dict[str, Any]:
     try:
         progress = load_progress(repo_root / "state" / "progreso.json")
     except StateError as exc:
@@ -425,6 +431,44 @@ def _verify_written_quiz_gate(repo_root: Path, concept_id: str) -> None:
             f"Compuerta pedagógica: debes aprobar el test escrito del concepto '{concept_id}' "
             "en /next-lesson antes de crear una práctica en practica/.",
             code="written_quiz_required",
+        )
+    return progress
+
+
+def _verify_deterministic_bounds(
+    repo_root: Path,
+    manifest: dict[str, Any],
+    progress: dict[str, Any],
+) -> None:
+    """Enforce v1.1 deterministic README quality and optional adapter concept_guards."""
+    unlocked = progress.get("unlocked_concepts", [])
+    allowed_concepts: list[str] = [str(c) for c in unlocked if isinstance(c, str) and c.strip()]
+    if manifest["concept_id"] not in allowed_concepts:
+        allowed_concepts.append(manifest["concept_id"])
+
+    adapter_path = resolve_adapter_path(repo_root)
+    guards = load_adapter_guards(adapter_path)
+    titles = load_concept_titles(repo_root)
+
+    audit = audit_practice_manifest(
+        manifest,
+        allowed_concepts=allowed_concepts,
+        guards=guards,
+        concept_titles=titles,
+    )
+    if audit["readme_issues"]:
+        first = audit["readme_issues"][0]
+        raise ScaffoldError(
+            f"Calidad de README rechazada determinísticamente: {first['detail_es']}",
+            code=str(first["code"]),
+        )
+    if audit["concept_violations"]:
+        first = audit["concept_violations"][0]
+        raise ScaffoldError(
+            f"Fuga determinista detectada por adaptador ({first['guard_id']} — {first['description_es']}) "
+            f"en {first['source']}:{first['line']}: `{first['matched_snippet']}`. "
+            f"Conceptos permitidos: {allowed_concepts}.",
+            code="concept_guard_violation",
         )
 
 
@@ -553,7 +597,8 @@ def cmd_scaffold(
         expected_modality=manifest["modality"],
     )
 
-    _verify_written_quiz_gate(repo_root, manifest["concept_id"])
+    progress = _verify_written_quiz_gate(repo_root, manifest["concept_id"])
+    _verify_deterministic_bounds(repo_root, manifest, progress)
 
     subdir_dir = _ensure_safe_practica_subdir(repo_root, manifest["target_subdir"])
     target_dir = subdir_dir / manifest["folder_name"]
