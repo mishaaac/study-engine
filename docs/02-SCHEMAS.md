@@ -129,7 +129,7 @@ Valores válidos de `pedagogical_band` (**opcional v1.1, retrocompatible**): ent
 
 ## 4. `state/progreso.json` (Estado del alumno y lista blanca)
 
-Fuente única de verdad para el tutor, el generador, el validador, `update_mastery.py`, `srs.py` y `render_card.py` (DNI).
+Fuente única de verdad para el tutor, el generador, el validador, `update_mastery.py`, `srs.py`, `render_card.py` (DNI) y `daily_briefing.py` (`/start-day`).
 
 ```json
 {
