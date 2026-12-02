@@ -403,6 +403,8 @@ def cmd_review(
             entry["mastery_score"] = min(prev_score, 85) if prev_score > 85 else prev_score
         elif eff_quality >= 4 and (hint_level is None or hint_level <= 1):
             recovered_target = 100 if eff_quality == 5 else 95
+            if bool(entry.get("needs_expansion", False)):
+                recovered_target = min(recovered_target, 80)
             if prev_score < recovered_target:
                 entry["mastery_score"] = recovered_target
                 mastery_recovered = True

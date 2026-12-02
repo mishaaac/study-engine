@@ -103,7 +103,8 @@ Cerebro estructurado de la IA (Fase 1 y fusión incremental en Fase 3). Un conce
           "target_version": "1.24",
           "note": "Mencionar el paquete estándar 'slices' introducido en Go 1.21 para comparaciones y búsqueda."
         }
-      ]
+      ],
+      "pending_subtopics": []
     }
   }
 }
@@ -121,6 +122,8 @@ Valores válidos de `pedagogical_band` (**opcional v1.1, retrocompatible**): ent
 6. `6`: Errores/excepciones, archivos, HTTP/APIs y concurrencia
 
 > **Retrocompatibilidad (v1.1 Bloque 2):** `pedagogical_band` en `.ai_kb/syllabus.json` y los campos `teaser` (`boolean`, por defecto `false`), `teaser_reason_es` (`string`) y `pedagogical_band` (`1..6`) en borradores de `chapter-extractor` son **opcionales**. Si un `syllabus.json` v1.0 o un borrador legacy los omite, `scripts/merge_syllabus.py` infiere determinísticamente la banda pedagógica por fallback (`infer_pedagogical_band`) y aplica el ordenamiento topológico global sin romper tracks existentes. Los conceptos marcados con `teaser: true` nunca ingresan a `.ai_kb/syllabus.json`, pero pueden incorporarse formalmente (`teaser: false`) cuando aparecen enseñados en un capítulo o libro posterior.
+
+> **Retrocompatibilidad y Expansión Delta Multi-Libro (v1.1 Bloque 3):** El campo `pending_subtopics` (`list[str]`, opcional, valor por defecto `[]`) en `.ai_kb/syllabus.json` y los campos opcionales de borrador `expansion_type` (`"minor_nuance"` | `"practical_expansion"`) y `expansion_subtopics` (`list[str]`) permiten diferenciar entre un matiz menor (que solo enriquece `sources` y notas sin afectar el dominio) y una expansión práctica real de un libro adicional. `scripts/merge_syllabus.py` deduplica y persiste `pending_subtopics` únicamente en `.ai_kb/syllabus.json` (sin mutar jamás `state/progreso.json`). Si un `syllabus.json` v1.0 omite `pending_subtopics`, todos los scripts lo leen de forma segura como `[]`.
 
 ---
 
@@ -190,7 +193,12 @@ Fuente única de verdad para el tutor, el generador, el validador, `update_maste
 * Si `max_hint_level_used == 0` o `1`: `mastery_score = 100`.
 * Si `max_hint_level_used == 2`: `mastery_score = 85`.
 * Si `max_hint_level_used == 3`: `mastery_score = 70` y `srs.interval_days = 1` (repaso forzado pronto).
-* **Recuperación independiente vía SRS (Fase 5):** si un concepto en estado `mastered` con `mastery_score < 90` aprueba un repaso SRS independiente (`scripts/srs.py review --quality 4|5`, sin pista nivel 2/3 ni `--force-interval-1`, o un repaso práctico sin pistas en `update_mastery.py record-review`), su `mastery_score` se recupera a **`95`** (`quality == 4`) o **`100`** (`quality == 5`) y se preserva en recálculos posteriores mientras `srs.repetitions >= 1` (sin añadir campos extra al esquema congelado de `state/progreso.json`).
+* **Recuperación independiente vía SRS (Fase 5):** si un concepto en estado `mastered` con `mastery_score < 90` aprueba un repaso SRS independiente (`scripts/srs.py review --quality 4|5`, sin pista nivel 2/3 ni `--force-interval-1`, o un repaso práctico sin pistas en `update_mastery.py record-review`), su `mastery_score` se recupera a **`95`** (`quality == 4`) o **`100`** (`quality == 5`) y se preserva en recálculos posteriores mientras `srs.repetitions >= 1` (limitado al tope de `80` si el concepto tiene `needs_expansion == true`).
+* **Expansión Delta Multi-Libro y Piso Seguro del `80%` (v1.1 Bloque 3, campos opcionales retrocompatibles):** cada entrada `concepts[cid]` soporta los campos opcionales `needs_expansion` (`boolean`, defecto `false`) y `pending_subtopics` (`list[str]`, defecto `[]`).
+  * `scripts/update_mastery.py sync-expansions` (y `recalculate`) cruza `.ai_kb/syllabus.json` con `state/progreso.json`: si un concepto ya `mastered` tiene `pending_subtopics` no vacíos en el syllabus, activa `needs_expansion: true`, refleja `pending_subtopics` y ajusta suavemente `mastery_score = min(mastery_score, 80)` **sin nunca** bajar de `80` si ya estaba en `70`/`80` (jamás sube `70` a `80`), **sin nunca** sacar el concepto de `unlocked_concepts`, **sin nunca** degradar `status` fuera de `mastered` ni borrar/bloquear recompensas o cartas ya obtenidas.
+  * Si la fusión fue solo un matiz menor (`pending_subtopics` vacío), no modifica `mastery_score` ni activa `needs_expansion`.
+  * Al aprobar la práctica delta en `scripts/update_mastery.py record-review` (`tests_passed == true` y `senior_passed == true`), limpia atómicamente `pending_subtopics` tanto en `state/progreso.json` como en `.ai_kb/syllabus.json`, restaura `needs_expansion: false` y recalcula `mastery_score` permitiendo recuperar `100` (`hint_level == 0`) o `95`/`100` (`hint_level == 1`) — preservando esa puntuación recuperada en recálculos posteriores incluso si existía historial previo de `max_hint_level_used >= 2`.
+  * Si un `state/progreso.json` v1.0 omite `needs_expansion` y `pending_subtopics`, todos los scripts operan normalmente asumiendo `false` y `[]`.
 
 
 * **Ingreso a `unlocked_concepts`:** Ocurre automáticamente cuando un concepto pasa a `mastered` (siendo el único permiso para usarlo en futuros ejercicios combinados).

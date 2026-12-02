@@ -55,6 +55,7 @@ You are an **independent pedagogical auditor with clean context** for Study Engi
 
 ### 4. `theory_alignment`
 - The exercise directly reinforces the mental model, idioms, syntax patterns, and pitfalls taught in the theory note and respects `target_version` errata from `.ai_kb/syllabus.json` (no deprecated APIs).
+- **Delta Expansion Mode (`delta_expansion_mode: true` / `needs_expansion: true`):** verify that the exercise genuinely targets the new mechanics/APIs/traps listed in `pending_subtopics` (taught in the deepening section of the theory note) rather than repeating only the introductory Book 1 drill.
 
 ## Mandatory Integrity Checks (All Required Checks Must Be `true` for `approved: true`)
 

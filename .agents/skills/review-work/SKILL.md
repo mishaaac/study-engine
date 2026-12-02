@@ -86,6 +86,7 @@ Evaluate the student's completed practice exercise inside the terminal Sandbox u
 
 Inspect the JSON outputs carefully:
 - `status`, `mastery_score`, `srs`, `newly_mastered`, `newly_unlocked`
+- `expansion_completed`, `completed_subtopics`, `needs_expansion`, `syllabus_synced`, `card_recompile_recommended` (v1.1 Bloque 3: aprobar una práctica delta cierra automáticamente la expansión limpiando `pending_subtopics` en `state/progreso.json` y `.ai_kb/syllabus.json`, restaurando `needs_expansion: false` y permitiendo recuperar `100%` según las pistas usadas)
 - `leveled_up`, `previous_level`, `current_level`, `level_progress` (`feynman_pending_modules`, `feynman_required_for_levelup`)
 - `recorded`, `improved`, `resolved` from `error_patterns.py`
 - `deltas` (`newly_unlocked_cards`, `draft_locked_cards`, `newly_available_boss_fights`, `newly_unlocked_secret_rooms`, `newly_unlocked_levels`) from `rewards.py`
@@ -103,10 +104,12 @@ Present a structured, warm, actionable review in **Spanish**:
   - Highlight `strengths_es` and optional `improvements_es`.
   - Report the exact deterministic update from `scripts/update_mastery.py`:
     - Estado del concepto (`mastered` / `in_progress`), `mastery_score`, próxima fecha SRS (`srs.next_review_date`) y si acaba de entrar a `unlocked_concepts`.
+    - **Si `expansion_completed == true` (cierre de expansión delta v1.1 Bloque 3):** celebrar explícitamente el cierre de la profundización multi-libro, enumerar los `completed_subtopics` ahora dominados, confirmar `needs_expansion: false` y la nueva puntuación recuperada (`mastery_score`, ej. `80% -> 100%`), y confirmar que `.ai_kb/syllabus.json` quedó limpio y sincronizado.
     - Si `leveled_up == true`, celebrar explícitamente el ascenso automático (`previous_level` -> `current_level`).
     - Mostrar progreso hacia el siguiente nivel (`level_progress`).
 - **Radar de anti-patrones:** If `recorded`, `improved`, or `resolved` is non-empty, mention clearly in Spanish which anti-pattern was logged, moved to `improving`, or celebrated as `resolved`.
 - **Recompensas de El Laberinto:**
+  - If `card_recompile_recommended == true` (expansión delta cerrada): avisar al alumno en español que puede ejecutar **`/labyrinth`** para recompilar la carta actualizada de este concepto incorporando la nueva profundidad multi-libro (en v1.1 Bloque 4 el álbum la marcará automáticamente como `outdated` hasta recompilar).
   - If `newly_unlocked_cards` is non-empty: announce in Spanish that the concept's collectible HTML card unlocked (`mastery_score >= 90%`) and can be compiled via **`/labyrinth`**.
   - If the concept landed in `draft_locked_cards` (`85%` or `70%` due to hint level 2/3): explain warmly that its card is saved as `"draft_locked"` and will unlock once they pass an independent SRS review (`quality >= 4` -> `95%`/`100%`).
   - If `newly_available_boss_fights`, `newly_unlocked_secret_rooms`, or `newly_unlocked_levels` is non-empty: celebrate those new Labyrinth rooms and invite the student to explore **`/labyrinth`**!

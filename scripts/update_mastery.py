@@ -27,6 +27,7 @@ import os
 import re
 import sys
 import tempfile
+import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,7 @@ from srs import (  # noqa: E402
 )
 
 SCHEMA_VERSION = 1
+EXPANSION_MASTERY_FLOOR = 80
 LEVEL_ORDER: dict[str, int] = {"basic": 0, "intermediate": 1, "advanced": 2}
 VALID_LEVELS: tuple[str, ...] = ("basic", "intermediate", "advanced")
 VALID_CONCEPT_STATUSES: frozenset[str] = frozenset({"in_progress", "mastered"})
@@ -166,6 +168,80 @@ def _default_concept_entry(theory_file: str = "") -> dict[str, Any]:
     }
 
 
+def _subtopic_key(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    ascii_only = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return " ".join(re.sub(r"[-_/]+", " ", ascii_only).lower().split())
+
+
+def normalize_subtopics(raw: Any, label: str = "pending_subtopics") -> list[str]:
+    """Validate and deduplicate an optional list of pending delta subtopics."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise StateError(
+            f"'{label}' debe ser una lista de textos.",
+            code="invalid_pending_subtopics",
+        )
+    out: list[str] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(raw):
+        if not isinstance(item, str):
+            raise StateError(
+                f"Entrada #{idx + 1} inválida en '{label}': se esperaba texto.",
+                code="invalid_pending_subtopics",
+            )
+        cleaned = " ".join(item.split())
+        if not cleaned:
+            continue
+        key = _subtopic_key(cleaned)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(cleaned)
+    return out
+
+
+def concept_needs_expansion(entry: dict[str, Any] | None) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    return bool(entry.get("needs_expansion", False))
+
+
+def concept_pending_subtopics(
+    entry: dict[str, Any] | None,
+    syllabus_concept: dict[str, Any] | None = None,
+) -> list[str]:
+    """Read optional pending_subtopics safely from progress entry with syllabus fallback."""
+    if isinstance(entry, dict) and entry.get("pending_subtopics") is not None:
+        return normalize_subtopics(entry.get("pending_subtopics"), "pending_subtopics")
+    if isinstance(syllabus_concept, dict) and syllabus_concept.get("pending_subtopics") is not None:
+        return normalize_subtopics(syllabus_concept.get("pending_subtopics"), "pending_subtopics")
+    return []
+
+
+def _clear_syllabus_pending_subtopics(
+    repo_root: Path,
+    syllabus: dict[str, Any] | None,
+    concept_id: str,
+) -> bool:
+    """Atomically clear pending_subtopics in .ai_kb/syllabus.json when an expansion closes."""
+    if not isinstance(syllabus, dict):
+        return False
+    concepts = syllabus.get("concepts")
+    if not isinstance(concepts, dict):
+        return False
+    cdata = concepts.get(concept_id)
+    if not isinstance(cdata, dict):
+        return False
+    existing_pending = normalize_subtopics(cdata.get("pending_subtopics"), "pending_subtopics")
+    if not existing_pending:
+        return False
+    cdata["pending_subtopics"] = []
+    _atomic_write_json(repo_root / ".ai_kb" / "syllabus.json", syllabus)
+    return True
+
+
 def _validate_progress_schema(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise StateError(
@@ -245,6 +321,15 @@ def _validate_progress_schema(data: Any) -> dict[str, Any]:
         else:
             for sk, sv in defaults["srs"].items():
                 entry["srs"].setdefault(sk, sv)
+        if "needs_expansion" in entry and not isinstance(entry["needs_expansion"], bool):
+            raise StateError(
+                f"state/progreso.json: 'needs_expansion' en '{cid}' debe ser booleano.",
+                code="invalid_progress_schema",
+            )
+        if "pending_subtopics" in entry and entry["pending_subtopics"] is not None:
+            entry["pending_subtopics"] = normalize_subtopics(
+                entry["pending_subtopics"], f"concepts.{cid}.pending_subtopics"
+            )
 
     return data
 
@@ -610,6 +695,122 @@ def compute_level_progress(
     }
 
 
+def sync_expansions_in_memory(
+    progress: dict[str, Any],
+    syllabus: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Deterministically sync syllabus pending_subtopics into mastered concepts with 80% safe floor.
+
+    Invariants:
+    - Never changes `status` out of `mastered` or removes any concept from `unlocked_concepts`.
+    - Only flags concepts whose `status == "mastered"` and whose syllabus entry has non-empty
+      `pending_subtopics`.
+    - Safe mastery floor of 80: lowers `mastery_score` to `min(prev_score, 80)` only when
+      `prev_score > 80`; NEVER raises a lower score (e.g. 70 stays 70).
+    - Minor nuances (empty `pending_subtopics`) leave `mastery_score` and `needs_expansion` intact.
+    """
+    newly_flagged: list[dict[str, Any]] = []
+    updated_expansions: list[dict[str, Any]] = []
+    unchanged_mastered: list[str] = []
+
+    if not isinstance(syllabus, dict):
+        return {
+            "newly_flagged": newly_flagged,
+            "updated_expansions": updated_expansions,
+            "unchanged_mastered": unchanged_mastered,
+        }
+
+    concepts_state: dict[str, dict[str, Any]] = progress.get("concepts", {})
+    for cdata in ordered_syllabus_concepts(syllabus):
+        cid = str(cdata["id"])
+        entry = concepts_state.get(cid)
+        if not isinstance(entry, dict) or entry.get("status") != "mastered":
+            continue
+
+        syl_pending = normalize_subtopics(
+            cdata.get("pending_subtopics"), f"syllabus.concepts.{cid}.pending_subtopics"
+        )
+        if not syl_pending:
+            unchanged_mastered.append(cid)
+            continue
+
+        prev_needs = concept_needs_expansion(entry)
+        prev_score = int(entry.get("mastery_score", 0) or 0)
+        new_score = min(prev_score, EXPANSION_MASTERY_FLOOR) if prev_score > EXPANSION_MASTERY_FLOOR else prev_score
+
+        entry["needs_expansion"] = True
+        entry["pending_subtopics"] = list(syl_pending)
+        entry["mastery_score"] = new_score
+
+        info = {
+            "concept_id": cid,
+            "title": str(cdata.get("title") or cid),
+            "previous_mastery_score": prev_score,
+            "mastery_score": new_score,
+            "pending_subtopics": list(syl_pending),
+            "newly_flagged": not prev_needs,
+        }
+        updated_expansions.append(info)
+        if not prev_needs:
+            newly_flagged.append(info)
+
+    return {
+        "newly_flagged": newly_flagged,
+        "updated_expansions": updated_expansions,
+        "unchanged_mastered": unchanged_mastered,
+    }
+
+
+def list_pending_expansions(
+    repo_root: Path,
+    progress: dict[str, Any],
+    syllabus: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Return mastered concepts currently needing delta expansion in canonical syllabus order."""
+    ordered = ordered_syllabus_concepts(syllabus)
+    meta_by_id: dict[str, tuple[int, dict[str, Any]]] = {
+        str(c["id"]): (idx, c) for idx, c in enumerate(ordered, start=1)
+    }
+    concepts_state: dict[str, dict[str, Any]] = progress.get("concepts", {})
+
+    seen: set[str] = set()
+    ordered_cids: list[str] = [str(c["id"]) for c in ordered]
+    for cid in sorted(concepts_state):
+        if cid not in meta_by_id:
+            ordered_cids.append(cid)
+
+    items: list[dict[str, Any]] = []
+    for cid in ordered_cids:
+        if cid in seen:
+            continue
+        seen.add(cid)
+        entry = concepts_state.get(cid)
+        if not isinstance(entry, dict) or entry.get("status") != "mastered":
+            continue
+        if not concept_needs_expansion(entry):
+            continue
+        idx_meta = meta_by_id.get(cid)
+        cdata = idx_meta[1] if idx_meta else {}
+        idx = idx_meta[0] if idx_meta else 0
+        subtopics = concept_pending_subtopics(entry, cdata)
+        theory_file = (
+            str(entry.get("theory_file") or "")
+            or (f"vault/01-Bloques-Teoricos/{idx:02d}-{cid}.md" if idx else "")
+        )
+        items.append(
+            {
+                "concept_id": cid,
+                "title": str(cdata.get("title") or cid),
+                "level": str(cdata.get("level") or progress.get("current_level", "basic")),
+                "mastery_score": int(entry.get("mastery_score", 0) or 0),
+                "theory_file": theory_file,
+                "theory_file_exists": bool(theory_file and (repo_root / theory_file).is_file()),
+                "pending_subtopics": subtopics,
+            }
+        )
+    return items
+
+
 def recalculate_progress(
     progress: dict[str, Any],
     syllabus: dict[str, Any] | None,
@@ -655,9 +856,16 @@ def recalculate_progress(
             prev_score = int(entry.get("mastery_score", 0) or 0)
             reps = int(srs.get("repetitions", 0) or 0)
             if was_mastered and prev_score in (95, 100) and prev_score > hint_base_score and reps >= 1:
-                entry["mastery_score"] = prev_score
+                computed_score = prev_score
             else:
-                entry["mastery_score"] = hint_base_score
+                computed_score = hint_base_score
+
+            if concept_needs_expansion(entry):
+                # Safe mastery floor during pending multi-book delta expansion:
+                # cap at 80 without ever raising a lower score (e.g. 70 stays 70).
+                entry["mastery_score"] = min(computed_score, EXPANSION_MASTERY_FLOOR)
+            else:
+                entry["mastery_score"] = computed_score
 
             if not was_mastered:
                 newly_mastered.append(cid)
@@ -840,7 +1048,12 @@ def cmd_init(repo_root: Path, *, if_missing: bool, force: bool) -> dict[str, Any
     }
 
 
-def cmd_select_next(repo_root: Path) -> dict[str, Any]:
+def cmd_select_next(
+    repo_root: Path,
+    *,
+    prefer_expansion: bool = False,
+    expansion_concept: str | None = None,
+) -> dict[str, Any]:
     progress = load_progress(repo_root / "state" / "progreso.json")
     syllabus = load_syllabus(repo_root / ".ai_kb" / "syllabus.json")
     if syllabus is None:
@@ -863,8 +1076,53 @@ def cmd_select_next(repo_root: Path) -> dict[str, Any]:
     unlocked_set = set(progress["unlocked_concepts"])
     current_level = str(progress["current_level"])
     level_info = compute_level_progress(progress, syllabus)
+    pending_expansions = list_pending_expansions(repo_root, progress, syllabus)
+    pending_exp_by_id = {item["concept_id"]: item for item in pending_expansions}
 
-    # 1. Resume active_concept if still in progress
+    def _build_expansion_response(exp_item: dict[str, Any], *, mode: str, all_mastered: bool) -> dict[str, Any]:
+        exp_cid = exp_item["concept_id"]
+        _, cdata = index_by_id[exp_cid]
+        c_state = concepts_state.get(exp_cid, {})
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "ok": True,
+            "all_concepts_mastered": all_mastered,
+            "has_pending_expansions": bool(pending_expansions),
+            "pending_expansions": pending_expansions,
+            "selection_mode": mode,
+            "is_expansion": True,
+            "pending_subtopics": list(exp_item["pending_subtopics"]),
+            "concept_id": exp_cid,
+            "concept": cdata,
+            "already_started": True,
+            "theory_file": exp_item["theory_file"],
+            "theory_file_exists": exp_item["theory_file_exists"],
+            "written_quiz_passed": bool(c_state.get("written_quiz_passed", False)),
+            "current_level": current_level,
+            "unlocked_concepts": list(progress["unlocked_concepts"]),
+            "missing_prerequisites": [],
+            "feynman_pending_modules": level_info["feynman_pending_modules"],
+            "feynman_required_for_levelup": level_info["feynman_required_for_levelup"],
+        }
+
+    # 0. Explicit expansion selection requested by user/skill
+    if expansion_concept is not None:
+        exp_cid = expansion_concept.strip()
+        if exp_cid not in pending_exp_by_id or exp_cid not in index_by_id:
+            raise StateError(
+                f"El concepto '{exp_cid}' no tiene una expansión delta pendiente en state/progreso.json.",
+                code="no_pending_expansion",
+            )
+        all_mastered = all(
+            concepts_state.get(str(c["id"]), {}).get("status") == "mastered" for c in ordered
+        )
+        return _build_expansion_response(
+            pending_exp_by_id[exp_cid],
+            mode="selected_expansion",
+            all_mastered=all_mastered,
+        )
+
+    # 1. Resume active_concept if still in progress OR in active delta expansion
     active_id = progress.get("active_concept")
     if active_id and active_id in index_by_id:
         active_state = concepts_state.get(active_id, {})
@@ -878,6 +1136,11 @@ def cmd_select_next(repo_root: Path) -> dict[str, Any]:
                 "schema_version": SCHEMA_VERSION,
                 "ok": True,
                 "all_concepts_mastered": False,
+                "has_pending_expansions": bool(pending_expansions),
+                "pending_expansions": pending_expansions,
+                "selection_mode": "resume_active",
+                "is_expansion": False,
+                "pending_subtopics": [],
                 "concept_id": active_id,
                 "concept": cdata,
                 "already_started": active_id in concepts_state,
@@ -890,6 +1153,28 @@ def cmd_select_next(repo_root: Path) -> dict[str, Any]:
                 "feynman_pending_modules": level_info["feynman_pending_modules"],
                 "feynman_required_for_levelup": level_info["feynman_required_for_levelup"],
             }
+        if active_id in pending_exp_by_id:
+            all_mastered = all(
+                concepts_state.get(str(c["id"]), {}).get("status") == "mastered" for c in ordered
+            )
+            return _build_expansion_response(
+                pending_exp_by_id[active_id],
+                mode="resume_expansion",
+                all_mastered=all_mastered,
+            )
+
+    # 1b. Optional preference for pending delta expansions before starting a new concept
+    if prefer_expansion and pending_expansions:
+        all_mastered = all(
+            concepts_state.get(str(c["id"]), {}).get("status") == "mastered" for c in ordered
+        )
+        first_exp = pending_expansions[0]
+        if first_exp["concept_id"] in index_by_id:
+            return _build_expansion_response(
+                first_exp,
+                mode="preferred_expansion",
+                all_mastered=all_mastered,
+            )
 
     # 2. Pick next unmastered eligible concept (prioritize <= current_level, then higher)
     unmastered = [
@@ -898,10 +1183,21 @@ def cmd_select_next(repo_root: Path) -> dict[str, Any]:
         if concepts_state.get(str(c["id"]), {}).get("status") != "mastered"
     ]
     if not unmastered:
+        if pending_expansions and pending_expansions[0]["concept_id"] in index_by_id:
+            return _build_expansion_response(
+                pending_expansions[0],
+                mode="expansion_only",
+                all_mastered=True,
+            )
         return {
             "schema_version": SCHEMA_VERSION,
             "ok": True,
             "all_concepts_mastered": True,
+            "has_pending_expansions": False,
+            "pending_expansions": [],
+            "selection_mode": "all_completed",
+            "is_expansion": False,
+            "pending_subtopics": [],
             "concept_id": None,
             "concept": None,
             "already_started": False,
@@ -951,6 +1247,11 @@ def cmd_select_next(repo_root: Path) -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "ok": True,
         "all_concepts_mastered": False,
+        "has_pending_expansions": bool(pending_expansions),
+        "pending_expansions": pending_expansions,
+        "selection_mode": "new_concept",
+        "is_expansion": False,
+        "pending_subtopics": [],
         "concept_id": cid,
         "concept": chosen,
         "already_started": cid in concepts_state,
@@ -1010,10 +1311,16 @@ def cmd_start_lesson(
     _update_streak(progress, today)
 
     title = cid
-    if syllabus and cid in syllabus["concepts"]:
-        title = str(syllabus["concepts"][cid].get("title") or cid)
+    syl_concept = syllabus["concepts"].get(cid) if syllabus and isinstance(syllabus.get("concepts"), dict) else None
+    if isinstance(syl_concept, dict):
+        title = str(syl_concept.get("title") or cid)
 
-    if not entry.get("written_quiz_passed"):
+    is_expansion = concept_needs_expansion(entry)
+    if is_expansion:
+        ds["next_step_es"] = (
+            f"Completar la profundización delta y el quiz de '{title}' y luego ejecutar /create-practice."
+        )
+    elif not entry.get("written_quiz_passed"):
         ds["next_step_es"] = (
             f"Completar el test escrito de '{title}' y luego ejecutar /create-practice."
         )
@@ -1030,6 +1337,8 @@ def cmd_start_lesson(
         "action": "start-lesson",
         "concept_id": cid,
         "theory_file": clean_theory,
+        "needs_expansion": is_expansion,
+        "pending_subtopics": concept_pending_subtopics(entry, syl_concept),
         "frontmatter_synced": frontmatter_synced,
         "streak": dict(progress["streak"]),
         **recalc,
@@ -1065,10 +1374,21 @@ def cmd_record_quiz(
     _update_streak(progress, today)
 
     title = cid
-    if syllabus and cid in syllabus["concepts"]:
-        title = str(syllabus["concepts"][cid].get("title") or cid)
+    syl_concept = syllabus["concepts"].get(cid) if syllabus and isinstance(syllabus.get("concepts"), dict) else None
+    if isinstance(syl_concept, dict):
+        title = str(syl_concept.get("title") or cid)
 
-    if entry["written_quiz_passed"]:
+    is_expansion = concept_needs_expansion(entry)
+    if is_expansion:
+        if passed:
+            ds["next_step_es"] = (
+                f"Ejecuta /create-practice para practicar los subtemas de profundización de '{title}'."
+            )
+        else:
+            ds["next_step_es"] = (
+                f"Repasar la sección de profundización de '{title}' y completar el quiz delta en /next-lesson."
+            )
+    elif entry["written_quiz_passed"]:
         ds["next_step_es"] = (
             f"Ejecuta /create-practice para practicar '{title}' con código."
         )
@@ -1091,6 +1411,8 @@ def cmd_record_quiz(
         "written_quiz_passed": bool(entry["written_quiz_passed"]),
         "status": entry["status"],
         "mastery_score": entry["mastery_score"],
+        "needs_expansion": is_expansion,
+        "pending_subtopics": concept_pending_subtopics(entry, syl_concept),
         "frontmatter_synced": frontmatter_synced,
         "streak": dict(progress["streak"]),
         **recalc,
@@ -1182,6 +1504,7 @@ def cmd_record_review(
     project_type: str | None,
     project_path: str | None,
     today: date,
+    keep_expansion: bool = False,
 ) -> dict[str, Any]:
     progress_path = repo_root / "state" / "progreso.json"
     progress = load_progress(progress_path)
@@ -1227,7 +1550,9 @@ def cmd_record_review(
 
     today_str = today.isoformat()
     entry = progress["concepts"][cid]
+    syl_concept = syllabus["concepts"].get(cid) if syllabus and isinstance(syllabus.get("concepts"), dict) else None
     was_mastered_before = entry.get("status") == "mastered"
+    was_needs_expansion = concept_needs_expansion(entry)
     entry["max_hint_level_used"] = max(int(entry.get("max_hint_level_used", 0) or 0), hint_level)
     entry["last_practiced"] = today_str
 
@@ -1237,6 +1562,10 @@ def cmd_record_review(
 
     # Senior review can only pass if tests pass in Sandbox
     effective_senior = bool(tests_passed and senior_passed)
+    expansion_completed = False
+    completed_subtopics: list[str] = []
+    syllabus_synced = False
+
     if tests_passed and effective_senior:
         entry["exercises_passed"] = int(entry.get("exercises_passed", 0) or 0) + 1
         entry["senior_review_passed"] = True
@@ -1248,9 +1577,17 @@ def cmd_record_review(
                 today=today,
                 force_interval_one=(hint_level >= 3),
             )
+            if was_needs_expansion and not keep_expansion:
+                completed_subtopics = concept_pending_subtopics(entry, syl_concept)
+                entry["needs_expansion"] = False
+                entry["pending_subtopics"] = []
+                expansion_completed = True
+                syllabus_synced = _clear_syllabus_pending_subtopics(repo_root, syllabus, cid)
             cur_score = int(entry.get("mastery_score", 0) or 0)
             if hint_level <= 1:
                 recovered_target = 100 if hint_level == 0 else 95
+                if concept_needs_expansion(entry):
+                    recovered_target = min(recovered_target, EXPANSION_MASTERY_FLOOR)
                 if cur_score < recovered_target:
                     entry["mastery_score"] = recovered_target
             elif hint_level == 2 and cur_score > 85:
@@ -1290,14 +1627,34 @@ def cmd_record_review(
 
     recalc = recalculate_progress(progress, syllabus, today)
 
+    # If a brand-new concept just transitioned to mastered for the first time,
+    # it already absorbed any pre-merged multi-book subtopics: clear stale syllabus pending_subtopics.
+    if not was_mastered_before and entry.get("status") == "mastered":
+        if _clear_syllabus_pending_subtopics(repo_root, syllabus, cid):
+            syllabus_synced = True
+
     title = cid
-    if syllabus and cid in syllabus["concepts"]:
-        title = str(syllabus["concepts"][cid].get("title") or cid)
+    if isinstance(syl_concept, dict):
+        title = str(syl_concept.get("title") or cid)
 
     if recalc["level_progress"].get("feynman_required_for_levelup"):
         ds["next_step_es"] = (
             "Ejecuta /feynman para completar la prueba Feynman del bloque y desbloquear tu ascenso de nivel."
         )
+    elif expansion_completed:
+        ds["next_step_es"] = (
+            f"Expansión delta de '{title}' completada ({entry['mastery_score']}%). "
+            "Ejecuta /labyrinth si deseas recompilar su carta actualizada, o /next-lesson para continuar."
+        )
+    elif concept_needs_expansion(entry) and not (tests_passed and effective_senior):
+        if not tests_passed:
+            ds["next_step_es"] = (
+                f"Corrige los tests fallidos de la expansión delta de '{title}' y vuelve a ejecutar /review-work."
+            )
+        else:
+            ds["next_step_es"] = (
+                f"Aplica las mejoras de la revisión senior en la expansión delta de '{title}' y vuelve a ejecutar /review-work."
+            )
     elif entry["status"] == "mastered":
         ds["next_step_es"] = (
             "Ejecuta /next-lesson para avanzar al siguiente concepto o /end-day para cerrar la jornada."
@@ -1331,6 +1688,12 @@ def cmd_record_review(
         "status": entry["status"],
         "mastery_score": int(entry["mastery_score"]),
         "max_hint_level_used": int(entry["max_hint_level_used"]),
+        "needs_expansion": concept_needs_expansion(entry),
+        "pending_subtopics": concept_pending_subtopics(entry, syl_concept),
+        "expansion_completed": expansion_completed,
+        "completed_subtopics": completed_subtopics,
+        "syllabus_synced": syllabus_synced,
+        "card_recompile_recommended": bool(expansion_completed),
         "srs": dict(entry["srs"]),
         "project_recorded": project_recorded,
         "frontmatter_synced": frontmatter_synced,
@@ -1604,11 +1967,63 @@ def cmd_record_feynman(
     }
 
 
+def cmd_sync_expansions(repo_root: Path, *, today: date) -> dict[str, Any]:
+    """Synchronize multi-book pending_subtopics from syllabus.json into state/progreso.json."""
+    progress_path = repo_root / "state" / "progreso.json"
+    progress = load_progress(progress_path)
+    syllabus = load_syllabus(repo_root / ".ai_kb" / "syllabus.json")
+    if syllabus is None:
+        raise StateError(
+            "No existe .ai_kb/syllabus.json. Ejecuta /ingest-books primero.",
+            code="missing_syllabus",
+        )
+
+    sync_info = sync_expansions_in_memory(progress, syllabus)
+    recalc = recalculate_progress(progress, syllabus, today)
+    _atomic_write_json(progress_path, progress)
+
+    # Tolerant frontmatter sync: skip cleanly if a theory_file does not exist on disk
+    synced_notes: list[str] = []
+    skipped_missing_notes: list[str] = []
+    for item in sync_info["updated_expansions"]:
+        cid = item["concept_id"]
+        entry = progress["concepts"].get(cid, {})
+        tf = str(entry.get("theory_file", ""))
+        if not tf:
+            continue
+        if _sync_theory_frontmatter(repo_root, tf, entry):
+            synced_notes.append(tf)
+        elif not (repo_root / tf).is_file():
+            skipped_missing_notes.append(tf)
+
+    pending_expansions = list_pending_expansions(repo_root, progress, syllabus)
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "action": "sync-expansions",
+        "newly_flagged": sync_info["newly_flagged"],
+        "updated_expansions": sync_info["updated_expansions"],
+        "unchanged_mastered": sync_info["unchanged_mastered"],
+        "pending_expansions": pending_expansions,
+        "unlocked_concepts_preserved": True,
+        "synced_notes": synced_notes,
+        "skipped_missing_notes": skipped_missing_notes,
+        "streak": dict(progress["streak"]),
+        **recalc,
+    }
+
+
 def cmd_recalculate(repo_root: Path, *, today: date) -> dict[str, Any]:
     progress_path = repo_root / "state" / "progreso.json"
     progress = load_progress(progress_path)
     syllabus = load_syllabus(repo_root / ".ai_kb" / "syllabus.json")
 
+    sync_info = sync_expansions_in_memory(progress, syllabus) if syllabus is not None else {
+        "newly_flagged": [],
+        "updated_expansions": [],
+        "unchanged_mastered": [],
+    }
     recalc = recalculate_progress(progress, syllabus, today)
     _atomic_write_json(progress_path, progress)
 
@@ -1623,6 +2038,8 @@ def cmd_recalculate(repo_root: Path, *, today: date) -> dict[str, Any]:
         "ok": True,
         "action": "recalculate",
         "synced_notes": synced_notes,
+        "newly_flagged_expansions": sync_info["newly_flagged"],
+        "pending_expansions": list_pending_expansions(repo_root, progress, syllabus),
         "streak": dict(progress["streak"]),
         **recalc,
     }
@@ -1697,6 +2114,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--json", action="store_true", dest="as_json")
 
     p_sel = sub.add_parser("select-next", help="Selecciona el concepto activo o siguiente elegible.")
+    p_sel.add_argument(
+        "--prefer-expansion",
+        action="store_true",
+        help="Prioriza una expansión delta pendiente sobre el siguiente concepto nuevo.",
+    )
+    p_sel.add_argument(
+        "--expansion",
+        default=None,
+        help="Selecciona explícitamente un concepto ya dominado con expansión delta pendiente.",
+    )
     p_sel.add_argument("--json", action="store_true", dest="as_json")
 
     p_start = sub.add_parser("start-lesson", help="Registra el inicio de un bloque teórico.")
@@ -1725,6 +2152,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--tests-passed", required=True, type=_parse_bool)
     p_rev.add_argument("--senior-passed", required=True, type=_parse_bool)
     p_rev.add_argument("--hint-level", type=int, default=0)
+    p_rev.add_argument(
+        "--keep-expansion",
+        action="store_true",
+        help="Mantiene abierta la expansión delta pendiente aunque apruebe la revisión.",
+    )
     p_rev.add_argument("--project-id", default=None)
     p_rev.add_argument("--project-type", default=None)
     p_rev.add_argument("--project-path", default=None)
@@ -1753,6 +2185,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_feyn.add_argument("--passed", required=True, type=_parse_bool)
     p_feyn.add_argument("--date", default=None)
     p_feyn.add_argument("--json", action="store_true", dest="as_json")
+
+    p_sync_exp = sub.add_parser(
+        "sync-expansions",
+        help="Sincroniza pending_subtopics de syllabus.json hacia state/progreso.json con piso seguro del 80%%.",
+    )
+    p_sync_exp.add_argument("--date", default=None)
+    p_sync_exp.add_argument("--json", action="store_true", dest="as_json")
 
     p_rec = sub.add_parser("recalculate", help="Recalcula dominio, desbloqueos y nivel.")
     p_rec.add_argument("--date", default=None)
@@ -1822,6 +2261,12 @@ def _render_human(result: dict[str, Any]) -> str:
             f"[OK] Prueba Feynman ({result['scope']}): passed={result['passed']} "
             f"| conceptos={len(result['updated_concepts'])}{lvl_msg}"
         )
+    if action == "sync-expansions":
+        return (
+            f"[OK] Expansiones delta sincronizadas: {len(result['newly_flagged'])} nuevas, "
+            f"{len(result['pending_expansions'])} pendientes totales "
+            f"(unlocked_concepts intactos: {len(result['unlocked_concepts'])})."
+        )
     if action == "close-day":
         return (
             f"[OK] Jornada cerrada ({result['daily_session']['date']}) | "
@@ -1843,7 +2288,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "init":
             result = cmd_init(repo_root, if_missing=args.if_missing, force=args.force)
         elif args.command == "select-next":
-            result = cmd_select_next(repo_root)
+            result = cmd_select_next(
+                repo_root,
+                prefer_expansion=bool(args.prefer_expansion),
+                expansion_concept=args.expansion,
+            )
         elif args.command == "start-lesson":
             result = cmd_start_lesson(
                 repo_root,
@@ -1876,6 +2325,7 @@ def main(argv: list[str] | None = None) -> int:
                 project_type=args.project_type,
                 project_path=args.project_path,
                 today=_parse_iso_date(args.date),
+                keep_expansion=bool(args.keep_expansion),
             )
         elif args.command == "record-project":
             result = cmd_record_project(
@@ -1896,6 +2346,8 @@ def main(argv: list[str] | None = None) -> int:
                 passed=args.passed,
                 today=_parse_iso_date(args.date),
             )
+        elif args.command == "sync-expansions":
+            result = cmd_sync_expansions(repo_root, today=_parse_iso_date(args.date))
         elif args.command == "recalculate":
             result = cmd_recalculate(repo_root, today=_parse_iso_date(args.date))
         elif args.command == "close-day":

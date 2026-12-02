@@ -91,6 +91,12 @@ Write `README.md` entirely in clear, encouraging **Spanish** (professor tone), p
 6. **Cómo probar tu solución** with the exact offline `test_command` (and for `advanced`/projects, **Requisitos de pruebas** that the student's own test suite must verify).
 7. **Criterios de aceptación** checklist using **strictly unchecked boxes `- [ ]`** (NEVER pre-check `- [x]` or `- [X]`; no spoilers, no recipes!).
 
+## Handling Delta Expansion Mode (`delta_expansion_mode: true` — v1.1 Bloque 3)
+When your prompt passes `delta_expansion_mode: true` and a non-empty `pending_subtopics` list (or `state/progreso.json` marks `concepts[concept_id].needs_expansion == true`):
+- Read the appended deepening section (`## Profundización delta ...`) in `<theory_file>` and `.ai_kb/conceptos/<concept_id>.md`.
+- Design the exercise (`README.md`, edge cases, starter, and tests) **specifically around the new terms, APIs, mechanics, and technical pitfalls listed in `pending_subtopics`** — **NEVER** repeat the introductory Book 1 exercise!
+- Continue enforcing `allowed_concepts = unlocked_concepts + [concept_id]`, `no_implementation_recipe: true`, progressive scaffolding by `(level, modality)`, and exact `target_version`.
+
 ## Handling Round 2 Revisions
 If your prompt includes a `validator_report` from Round 1:
 - Address **every single item** in `blocking_issues_es`, `leaked_concepts`, and `fix_instructions_for_generator`.

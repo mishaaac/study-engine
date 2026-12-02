@@ -59,6 +59,7 @@ CANONICAL_PRACTICE_TYPES: tuple[str, ...] = (
     "github_project",
 )
 VALID_PRACTICE_TYPES: frozenset[str] = frozenset(CANONICAL_PRACTICE_TYPES)
+VALID_EXPANSION_TYPES: frozenset[str] = frozenset({"minor_nuance", "practical_expansion"})
 
 PEDAGOGICAL_BANDS: dict[int, str] = {
     1: "Entorno y sintaxis mínima",
@@ -450,6 +451,78 @@ def _normalize_teaser_flag(raw_val: Any, concept_id: str) -> bool:
             code="invalid_teaser_flag",
         )
     return raw_val
+
+
+def _normalize_expansion_type(raw_val: Any, concept_id: str) -> str | None:
+    if raw_val is None:
+        return None
+    if not isinstance(raw_val, str):
+        raise SyllabusError(
+            f"Campo 'expansion_type' inválido ({raw_val!r}) en concepto '{concept_id}'. "
+            "Debe ser 'minor_nuance' o 'practical_expansion'.",
+            code="invalid_expansion_type",
+        )
+    cleaned = raw_val.strip()
+    if not cleaned:
+        return None
+    if cleaned not in VALID_EXPANSION_TYPES:
+        raise SyllabusError(
+            f"Campo 'expansion_type' inválido ({cleaned!r}) en concepto '{concept_id}'. "
+            "Permitidos: minor_nuance, practical_expansion.",
+            code="invalid_expansion_type",
+        )
+    return cleaned
+
+
+def _subtopic_key(text: str) -> str:
+    return " ".join(_normalize_ascii_lower(text).split())
+
+
+def _normalize_subtopics(
+    raw_val: Any,
+    concept_id: str,
+    field_name: str = "pending_subtopics",
+) -> list[str]:
+    if raw_val is None:
+        return []
+    if not isinstance(raw_val, list):
+        raise SyllabusError(
+            f"'{field_name}' debe ser una lista de textos en el concepto '{concept_id}'.",
+            code="invalid_pending_subtopics",
+        )
+    out: list[str] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(raw_val):
+        if not isinstance(item, str):
+            raise SyllabusError(
+                f"Entrada #{idx + 1} inválida en '{field_name}' del concepto '{concept_id}': "
+                "se esperaba texto.",
+                code="invalid_pending_subtopics",
+            )
+        cleaned = " ".join(item.split())
+        if not cleaned:
+            continue
+        key = _subtopic_key(cleaned)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(cleaned)
+    return out
+
+
+def _merge_subtopics(existing: list[str], incoming: list[str]) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for item in [*existing, *incoming]:
+        cleaned = " ".join(str(item).split())
+        if not cleaned:
+            continue
+        key = _subtopic_key(cleaned)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        merged.append(cleaned)
+    return merged
 
 
 def infer_pedagogical_band(concept_id: str, title: str = "", level: str = "basic") -> int:
@@ -850,6 +923,8 @@ def validate_syllabus(syllabus: dict[str, Any]) -> dict[str, Any]:
                 f"Concepto '{key_cid}' debe tener 'sources' como lista.",
                 code="invalid_sources",
             )
+        if "pending_subtopics" in cdata and cdata["pending_subtopics"] is not None:
+            _normalize_subtopics(cdata["pending_subtopics"], key_cid, "pending_subtopics")
 
     cycle = _detect_prerequisite_cycle(concepts)
     if cycle is not None:
@@ -1228,6 +1303,8 @@ def merge_syllabus(
 
     created_concepts: list[str] = []
     merged_concepts: list[str] = []
+    expanded_concepts: list[str] = []
+    minor_nuance_concepts: list[str] = []
     created_modules: list[str] = []
     skipped_teasers: list[dict[str, str]] = []
     pending_prereq_updates: dict[str, list[str]] = {}
@@ -1317,6 +1394,17 @@ def merge_syllabus(
                 )
 
             explicit_band = _normalize_pedagogical_band(raw_c.get("pedagogical_band"), cid)
+            expansion_type = _normalize_expansion_type(raw_c.get("expansion_type"), cid)
+            raw_incoming_subtopics = (
+                raw_c.get("expansion_subtopics")
+                if raw_c.get("expansion_subtopics") is not None
+                else raw_c.get("pending_subtopics")
+            )
+            incoming_subtopics = _normalize_subtopics(
+                raw_incoming_subtopics,
+                cid,
+                "expansion_subtopics",
+            )
             section_hint = str(raw_c.get("section_hint", "")).strip()
             practice_types = _normalize_practice_types(
                 raw_c.get("recommended_practice_types"), cid
@@ -1355,6 +1443,22 @@ def merge_syllabus(
                 existing["context7_errata"] = _merge_errata(
                     existing.get("context7_errata", []), incoming_errata
                 )
+                # Distinguish minor nuance (text/source enrichment only) vs real practical expansion
+                is_practical_expansion = (
+                    expansion_type != "minor_nuance" and len(incoming_subtopics) > 0
+                )
+                if is_practical_expansion:
+                    prev_pending = _normalize_subtopics(
+                        existing.get("pending_subtopics"), cid, "pending_subtopics"
+                    )
+                    existing["pending_subtopics"] = _merge_subtopics(prev_pending, incoming_subtopics)
+                    if cid not in expanded_concepts:
+                        expanded_concepts.append(cid)
+                    if cid in minor_nuance_concepts:
+                        minor_nuance_concepts.remove(cid)
+                else:
+                    if cid not in expanded_concepts and cid not in minor_nuance_concepts:
+                        minor_nuance_concepts.append(cid)
                 pending_prereq_updates.setdefault(cid, []).extend(incoming_prereqs)
                 if cid not in created_concepts and cid not in merged_concepts:
                     merged_concepts.append(cid)
@@ -1496,6 +1600,12 @@ def merge_syllabus(
     _atomic_write_json(syllabus_path, syllabus)
 
     enriched_progressed = [cid for cid in merged_concepts if cid in progressed_ids]
+    pending_subtopics_by_concept: dict[str, list[str]] = {}
+    for cid in expanded_concepts:
+        if cid in concepts_map:
+            pending_subtopics_by_concept[cid] = _normalize_subtopics(
+                concepts_map[cid].get("pending_subtopics"), cid, "pending_subtopics"
+            )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -1504,6 +1614,9 @@ def merge_syllabus(
         "created_modules": created_modules,
         "created_concepts": created_concepts,
         "merged_concepts": merged_concepts,
+        "expanded_concepts": expanded_concepts,
+        "minor_nuance_concepts": minor_nuance_concepts,
+        "pending_subtopics_by_concept": pending_subtopics_by_concept,
         "skipped_teasers": skipped_teasers,
         "warnings": warnings,
         "global_order": global_order,
@@ -1687,9 +1800,13 @@ def main(argv: list[str] | None = None) -> int:
     else:
         teasers_n = len(result.get("skipped_teasers", []))
         warns_n = len(result.get("warnings", []))
-        extra = ""
+        exp_n = len(result.get("expanded_concepts", []))
+        parts: list[str] = []
+        if exp_n:
+            parts.append(f"{exp_n} expansión(es) delta")
         if teasers_n or warns_n:
-            extra = f" | {teasers_n} teaser(s) omitido(s), {warns_n} aviso(s)"
+            parts.append(f"{teasers_n} teaser(s) omitido(s), {warns_n} aviso(s)")
+        extra = f" | {' | '.join(parts)}" if parts else ""
         sys.stdout.write(
             f"[OK] Syllabus fusionado: {len(result['created_concepts'])} nuevos, "
             f"{len(result['merged_concepts'])} enriquecidos sin duplicados "
