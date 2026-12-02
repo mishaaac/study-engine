@@ -55,7 +55,12 @@ from check_concept_bounds import (  # noqa: E402
     load_concept_titles,
     resolve_adapter_path,
 )
-from update_mastery import StateError, load_progress  # noqa: E402
+from timed_drill import (  # noqa: E402
+    LEVEL_TO_TIER,
+    TIER_SPECS,
+    evaluate_eligibility,
+)
+from update_mastery import StateError, load_progress, load_syllabus  # noqa: E402
 
 SCHEMA_VERSION = 1
 
@@ -66,6 +71,7 @@ MODALITY_SUBDIRS: dict[str, str] = {
     "algorithm": "02-algoritmos",
     "local_project": "03-proyectos-locales",
     "github_project": "04-proyectos-github",
+    "timed_drill": "05-timed-drills",
 }
 
 VALID_ROLES: frozenset[str] = frozenset({"readme", "starter", "test", "config"})
@@ -284,9 +290,75 @@ def _validate_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
             code="missing_readme",
         )
 
+    # Optional timed_drill metadata validation
+    tier: str | None = None
+    target_concepts: list[str] = [concept_id]
+    if modality == "timed_drill":
+        expected_tier = LEVEL_TO_TIER[level]
+        raw_tier = manifest.get("tier")
+        if raw_tier is not None and str(raw_tier).strip():
+            tier = str(raw_tier).strip()
+            if tier not in TIER_SPECS or tier != expected_tier:
+                raise ScaffoldError(
+                    f"Tier inválido para timed_drill en nivel '{level}': {tier!r} "
+                    f"(se esperaba '{expected_tier}').",
+                    code="invalid_timed_drill_tier",
+                )
+        else:
+            tier = expected_tier
+
+        raw_targets = manifest.get("target_concepts")
+        if raw_targets is not None:
+            if not isinstance(raw_targets, list) or not raw_targets:
+                raise ScaffoldError(
+                    "En timed_drill, 'target_concepts' debe ser una lista no vacía de concept_ids.",
+                    code="invalid_target_concepts",
+                )
+            clean_targets: list[str] = []
+            for item in raw_targets:
+                cid_str = str(item).strip()
+                if not CONCEPT_ID_RE.match(cid_str):
+                    raise ScaffoldError(
+                        f"concept_id inválido en target_concepts: {item!r}.",
+                        code="invalid_target_concepts",
+                    )
+                if cid_str not in clean_targets:
+                    clean_targets.append(cid_str)
+            if concept_id not in clean_targets:
+                clean_targets.insert(0, concept_id)
+            target_concepts = clean_targets
+
     # Progressive scaffolding rules by modality and level
     is_open_ended = level == "advanced" or modality in OPEN_ENDED_MODALITIES
-    if modality == "debug":
+    if modality == "timed_drill":
+        if level == "basic":
+            if test_count < 1:
+                raise ScaffoldError(
+                    "En timed_drill nivel 'basic' (Warm-up Sprint), se requiere al menos 1 archivo role='test' offline.",
+                    code="missing_tests",
+                )
+        elif level == "intermediate":
+            if starter_count > 0:
+                raise ScaffoldError(
+                    "En timed_drill nivel 'intermediate' (Interview Drill), están prohibidos los archivos "
+                    "role='starter' (sin stubs de ayuda).",
+                    code="timed_drill_stubs_forbidden",
+                )
+            if test_count < 1:
+                raise ScaffoldError(
+                    "En timed_drill nivel 'intermediate' (Interview Drill), se requiere al menos 1 archivo "
+                    "role='test' de caja negra.",
+                    code="missing_tests",
+                )
+        else:
+            # level == "advanced" (live_coding): zero starter stubs; 0+ tests allowed
+            if starter_count > 0:
+                raise ScaffoldError(
+                    "En timed_drill nivel 'advanced' (Live Coding), están prohibidos los archivos "
+                    "role='starter' (sin stubs de ayuda).",
+                    code="timed_drill_stubs_forbidden",
+                )
+    elif modality == "debug":
         if starter_count < 1:
             raise ScaffoldError(
                 "La modalidad 'debug' requiere al menos 1 archivo role='starter' completo pero roto.",
@@ -326,6 +398,8 @@ def _validate_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
         "concept_id": concept_id,
         "modality": modality,
         "level": level,
+        "tier": tier,
+        "target_concepts": target_concepts,
         "target_subdir": target_subdir,
         "folder_name": folder_name,
         "files": validated_files,
@@ -417,6 +491,12 @@ def _validate_validator_report(
             "(el README solo puede describir el síntoma, cómo reproducirlo y el comportamiento esperado).",
             code="debug_spoiler_detected",
         )
+    if expected_modality == "timed_drill" and integrity.get("timed_drill_no_hints") is not True:
+        raise ScaffoldError(
+            "Rechazado: en modalidad 'timed_drill', integrity_checks.timed_drill_no_hints debe ser true "
+            "(el README no puede contener pistas ni ayudas previas).",
+            code="timed_drill_hints_detected",
+        )
 
 
 def _verify_written_quiz_gate(repo_root: Path, concept_id: str) -> dict[str, Any]:
@@ -435,6 +515,40 @@ def _verify_written_quiz_gate(repo_root: Path, concept_id: str) -> dict[str, Any
     return progress
 
 
+def _verify_timed_drill_gate(repo_root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    """Enforce deterministic timed_drill eligibility and strict unlocked_concepts subset."""
+    try:
+        progress = load_progress(repo_root / "state" / "progreso.json")
+        syllabus = load_syllabus(repo_root / ".ai_kb" / "syllabus.json")
+    except StateError as exc:
+        raise ScaffoldError(exc.message_es, code=exc.code) from exc
+
+    elig = evaluate_eligibility(progress, syllabus)
+    if not elig["eligible"]:
+        reasons = " ".join(elig["missing_requirements_es"])
+        raise ScaffoldError(
+            f"Compuerta /timed-drill bloqueada: {reasons}",
+            code="timed_drill_locked",
+        )
+
+    if manifest["level"] != elig["current_level"]:
+        raise ScaffoldError(
+            f"Nivel de manifiesto ('{manifest['level']}') no coincide con current_level "
+            f"('{elig['current_level']}') para timed_drill.",
+            code="timed_drill_level_mismatch",
+        )
+
+    unlocked = {str(c).strip() for c in progress.get("unlocked_concepts", []) if str(c).strip()}
+    for cid in manifest.get("target_concepts", [manifest["concept_id"]]):
+        if cid not in unlocked:
+            raise ScaffoldError(
+                f"Fuga en timed_drill: el concepto '{cid}' no está en unlocked_concepts. "
+                "Los retos cronometrados solo pueden evaluar conceptos ya dominados.",
+                code="timed_drill_concept_not_unlocked",
+            )
+    return progress
+
+
 def _verify_deterministic_bounds(
     repo_root: Path,
     manifest: dict[str, Any],
@@ -443,7 +557,7 @@ def _verify_deterministic_bounds(
     """Enforce v1.1 deterministic README quality and optional adapter concept_guards."""
     unlocked = progress.get("unlocked_concepts", [])
     allowed_concepts: list[str] = [str(c) for c in unlocked if isinstance(c, str) and c.strip()]
-    if manifest["concept_id"] not in allowed_concepts:
+    if manifest["modality"] != "timed_drill" and manifest["concept_id"] not in allowed_concepts:
         allowed_concepts.append(manifest["concept_id"])
 
     adapter_path = resolve_adapter_path(repo_root)
@@ -597,7 +711,10 @@ def cmd_scaffold(
         expected_modality=manifest["modality"],
     )
 
-    progress = _verify_written_quiz_gate(repo_root, manifest["concept_id"])
+    if manifest["modality"] == "timed_drill":
+        progress = _verify_timed_drill_gate(repo_root, manifest)
+    else:
+        progress = _verify_written_quiz_gate(repo_root, manifest["concept_id"])
     _verify_deterministic_bounds(repo_root, manifest, progress)
 
     subdir_dir = _ensure_safe_practica_subdir(repo_root, manifest["target_subdir"])
@@ -682,7 +799,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--modality",
         default=None,
-        help="Modalidad para --next-slot (isolated, combined, debug, algorithm, local_project, github_project).",
+        help="Modalidad para --next-slot (isolated, combined, debug, algorithm, local_project, github_project, timed_drill).",
     )
     parser.add_argument(
         "--manifest",

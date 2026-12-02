@@ -206,6 +206,43 @@ Fuente única de verdad para el tutor, el generador, el validador, `update_maste
 * `basic` a `intermediate`: al menos **85%** de los conceptos `basic` del `syllabus.json` en estado `mastered` + al menos **1 `local_project**` completado (y en Fase 3, prueba Feynman del bloque aprobada).
 * `intermediate` a `advanced`: al menos **85%** de los conceptos `intermediate` en estado `mastered` + al menos **1 `github_project**` completado.
 
+### Ejercicios Cronometrados Estilo Entrevista (`timed_drills` — v1.1 Bloque 5, campo opcional retrocompatible)
+
+`state/progreso.json` soporta el arreglo opcional de nivel raíz `"timed_drills"` (omitido en la plantilla limpia y en tracks v1.0; todos los scripts lo leen de forma segura como `[]` cuando no existe), gestionado determinísticamente por `scripts/timed_drill.py`. Los ejercicios se materializan exclusivamente vía `scripts/scaffold_practice.py` (`create-only`) dentro de `practica/05-timed-drills/NN-slug` (creada bajo demanda de forma simétrica a `01..04`).
+
+```json
+"timed_drills": [
+  {
+    "id": "drill-01-agrupador-metricas",
+    "path": "practica/05-timed-drills/01-agrupador-metricas",
+    "tier": "interview_drill",
+    "level": "intermediate",
+    "title_es": "Agrupador de métricas por ventana",
+    "started_at": "2026-12-01T20:00:00Z",
+    "finished_at": "2026-12-01T20:22:30Z",
+    "time_limit_minutes": 25,
+    "elapsed_minutes": 22.5,
+    "target_concepts": ["control-de-flujo-go", "slices-y-maps-go", "errores-envueltos-y-sentinel"],
+    "hints_used": 0,
+    "max_hint_level_used": 0,
+    "status": "completed",
+    "verdict": "on_time",
+    "tests_passed": true,
+    "senior_review_passed": true,
+    "complexity_question_es": "¿Cuál es la complejidad temporal y espacial en el peor caso?",
+    "notes_es": "Solución limpia e idiomática dentro del límite.",
+    "unlocked_count_snapshot": 8
+  }
+]
+```
+
+* **Valores válidos:**
+  * `tier`: `"warmup_sprint"` (`basic` avanzado: `>= 75%` `basic` dominados + pilares de control de flujo, colecciones y funciones en `unlocked_concepts`, **15 min**), `"interview_drill"` (`intermediate`, **20–30 min**, sin stubs), `"live_coding"` (`advanced`, **30–45 min**, sin stubs + complejidad).
+  * `status`: `"active"` (candado de reloj único: impide iniciar otro drill mientras exista uno activo) | `"completed"` | `"incomplete"` | `"abandoned"`.
+  * `verdict`: `null` (mientras está activo) | `"on_time"` (tests + revisión aprobados con `elapsed_seconds <= time_limit_minutes * 60`) | `"overtime"` (aprobados excediendo el límite) | `"incomplete"` (tests/revisión no aprobados o abandonado).
+* **Uso de `/hint` en un drill activo:** incrementa `hints_used` y `max_hint_level_used` en la entrada del drill vía `scripts/timed_drill.py record-hint` sin degradar `mastery_score` ni las cartas compiladas de conceptos ya dominados.
+
+
 
 
 ---

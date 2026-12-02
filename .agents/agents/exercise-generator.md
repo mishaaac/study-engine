@@ -78,8 +78,22 @@ Match `target_subdir` exactly to `modality`:
 - `"algorithm"` -> `"02-algoritmos"` (focused algorithmic challenge strictly within `allowed_concepts`)
 - `"local_project"` -> `"03-proyectos-locales"` (realistic local project integrating `allowed_concepts`; student architects + writes tests)
 - `"github_project"` -> `"04-proyectos-github"` (portfolio-grade project for intermediate/advanced; student architects + writes tests)
+- `"timed_drill"` -> `"05-timed-drills"` (offline interview-style timed challenge strictly within `unlocked_concepts`, calibrated to `tier`, with zero hints in `README.md` and zero starter stubs in `intermediate`/`advanced`)
 
 Format `folder_name` strictly as `<next_prefix>-<short-kebab-slug>` matching `^[0-9]{2}-[a-z0-9]+(?:-[a-z0-9]+)*$` (ASCII lowercase, digits, hyphens only), using the exact `next_prefix` given in your prompt.
+
+## Handling Timed Drill Mode (`modality == "timed_drill"` — v1.1 Block 5)
+When `modality == "timed_drill"`:
+1. **Strict `unlocked_concepts`-only ceiling (NON-NEGOTIABLE):**
+   - `allowed_concepts` is **STRICTLY `state/progreso.json["unlocked_concepts"]`** — NEVER include an unmastered `active_concept`!
+   - Emit `"tier": "<warmup_sprint|interview_drill|live_coding>"` and `"target_concepts": [...]` (non-empty subset strictly inside `unlocked_concepts`, with `concept_id == target_concepts[0]`).
+2. **ZERO hints or scaffolding spoilers in `README.md`:**
+   - **FORBIDDEN:** Any `## Pistas`, `### Pista`, `## Hints`, `## Sugerencias`, `## Ayudas`, or `> [!tip]` / `> [!hint]` callout in `README.md`, as well as any implementation recipe.
+   - Include the tier name and time budget (`time_limit_minutes`) clearly in the header/context of `README.md`.
+3. **Strict tier calibration:**
+   - **`warmup_sprint` (`level == "basic"`, 15 min):** 1 crisp problem focused on clean logic and edge cases; `role: "test"` (`>= 1` file REQUIRED); optional minimal signature `role: "starter"` with `TODO` (zero hints).
+   - **`interview_drill` (`level == "intermediate"`, 20–30 min):** Integrative problem combining data structures, error handling, and idiomatic code; **`0` `role: "starter"` files REQUIRED (sin stubs de ayuda)** + `role: "test"` (`>= 1` black-box test file REQUIRED) + minimal `role: "config"` (with exact `target_version`).
+   - **`live_coding` (`level == "advanced"`, 30–45 min):** Realistic design, concurrency, or optimization challenge requiring a brief time/space Big-O complexity justification in the student's solution/notes; **`0` `role: "starter"` files REQUIRED (sin stubs de ayuda)** + `0` pre-written `role: "test"` files allowed (student authors their own tests and complexity justification) + minimal `role: "config"` (with exact `target_version`).
 
 ## Language & Pedagogical Quality (`README.md`)
 Write `README.md` entirely in clear, encouraging **Spanish** (professor tone), preserving standard English technical terms where translating introduces ambiguity (*slice*, *closure*, *goroutine*, *struct*, *trait*, etc.). Every non-`debug` `README.md` MUST include:

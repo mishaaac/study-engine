@@ -49,6 +49,9 @@ VALID_LEVELS: tuple[str, ...] = ("basic", "intermediate", "advanced")
 VALID_CONCEPT_STATUSES: frozenset[str] = frozenset({"in_progress", "mastered"})
 VALID_PROJECT_TYPES: frozenset[str] = frozenset({"local_project", "github_project"})
 VALID_PROJECT_STATUSES: frozenset[str] = frozenset({"in_progress", "completed"})
+VALID_TIMED_DRILL_TIERS: frozenset[str] = frozenset({"warmup_sprint", "interview_drill", "live_coding"})
+VALID_TIMED_DRILL_STATUSES: frozenset[str] = frozenset({"active", "completed", "incomplete", "abandoned"})
+VALID_TIMED_DRILL_VERDICTS: frozenset[str] = frozenset({"on_time", "overtime", "incomplete"})
 
 CONCEPT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 PROJECT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -330,6 +333,51 @@ def _validate_progress_schema(data: Any) -> dict[str, Any]:
             entry["pending_subtopics"] = normalize_subtopics(
                 entry["pending_subtopics"], f"concepts.{cid}.pending_subtopics"
             )
+
+    # Optional v1.1 Block 5 timed_drills array (backward-compatible: omitted in v1.0/clean template)
+    if "timed_drills" in data:
+        drills = data["timed_drills"]
+        if not isinstance(drills, list):
+            raise StateError(
+                "state/progreso.json: 'timed_drills' debe ser una lista.",
+                code="invalid_progress_schema",
+            )
+        for idx, drill in enumerate(drills):
+            if not isinstance(drill, dict):
+                raise StateError(
+                    f"state/progreso.json: timed_drills[{idx}] debe ser un objeto.",
+                    code="invalid_progress_schema",
+                )
+            did = drill.get("id")
+            if not isinstance(did, str) or not did.strip():
+                raise StateError(
+                    f"state/progreso.json: timed_drills[{idx}].id debe ser un string no vacío.",
+                    code="invalid_progress_schema",
+                )
+            dpath = drill.get("path")
+            if not isinstance(dpath, str) or not dpath.strip():
+                raise StateError(
+                    f"state/progreso.json: timed_drills[{idx}].path debe ser un string no vacío.",
+                    code="invalid_progress_schema",
+                )
+            dtier = drill.get("tier")
+            if dtier not in VALID_TIMED_DRILL_TIERS:
+                raise StateError(
+                    f"state/progreso.json: timed_drills[{idx}].tier inválido: {dtier!r}.",
+                    code="invalid_progress_schema",
+                )
+            dstatus = drill.get("status")
+            if dstatus not in VALID_TIMED_DRILL_STATUSES:
+                raise StateError(
+                    f"state/progreso.json: timed_drills[{idx}].status inválido: {dstatus!r}.",
+                    code="invalid_progress_schema",
+                )
+            dverdict = drill.get("verdict")
+            if dverdict is not None and dverdict not in VALID_TIMED_DRILL_VERDICTS:
+                raise StateError(
+                    f"state/progreso.json: timed_drills[{idx}].verdict inválido: {dverdict!r}.",
+                    code="invalid_progress_schema",
+                )
 
     return data
 

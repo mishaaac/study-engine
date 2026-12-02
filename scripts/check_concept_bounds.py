@@ -43,6 +43,10 @@ FENCE_LINE_RE = re.compile(r"^\s*(```+|~~~+)")
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 SINGLE_WORD_SPAN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 SYNTAX_HINT_RE = re.compile(r"[\[\]{}()<>:;=]|<-|=>|\s")
+TIMED_DRILL_HINT_HEADING_RE = re.compile(
+    r"\b(?:pista|pistas|hint|hints|sugerencia|sugerencias|ayuda|ayudas)\b"
+)
+TIMED_DRILL_HINT_CALLOUT_RE = re.compile(r"^\s*>\s*\[!(?:tip|hint)\]", re.IGNORECASE)
 
 
 class BoundsError(ValueError):
@@ -502,6 +506,64 @@ def check_readme_quality(readme_text: str) -> list[dict[str, Any]]:
     return issues
 
 
+def check_timed_drill_readme_no_hints(readme_text: str) -> list[dict[str, Any]]:
+    """Deterministically reject hint/tip sections in timed_drill README.md files."""
+    issues: list[dict[str, Any]] = []
+    lines = readme_text.splitlines()
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for line_no, line in enumerate(lines, start=1):
+        fence_match = FENCE_LINE_RE.match(line)
+        if not in_fence and fence_match:
+            marker = fence_match.group(1)
+            in_fence = True
+            fence_char = marker[0]
+            fence_len = len(marker)
+            continue
+        if in_fence:
+            stripped = line.strip()
+            if (
+                stripped
+                and all(ch == fence_char for ch in stripped)
+                and len(stripped) >= fence_len
+            ):
+                in_fence = False
+            continue
+
+        hmatch = HEADING_RE.match(line)
+        if hmatch:
+            h_norm = _normalize_text(hmatch.group(2))
+            if TIMED_DRILL_HINT_HEADING_RE.search(h_norm):
+                issues.append(
+                    {
+                        "code": "timed_drill_hints_forbidden",
+                        "line": line_no,
+                        "detail_es": (
+                            f"README.md de timed_drill línea {line_no} incluye una sección de pistas "
+                            f"prohibida ({line.strip()[:100]}). Los ejercicios cronometrados deben "
+                            "presentarse sin pistas ni ayudas previas."
+                        ),
+                    }
+                )
+            continue
+
+        if TIMED_DRILL_HINT_CALLOUT_RE.match(line):
+            issues.append(
+                {
+                    "code": "timed_drill_hints_forbidden",
+                    "line": line_no,
+                    "detail_es": (
+                        f"README.md de timed_drill línea {line_no} contiene un callout de pista "
+                        f"prohibido ({line.strip()[:100]}). Elimina cualquier [!tip]/[!hint] del enunciado."
+                    ),
+                }
+            )
+
+    return issues
+
+
 def audit_practice_manifest(
     manifest: dict[str, Any],
     *,
@@ -511,6 +573,7 @@ def audit_practice_manifest(
 ) -> dict[str, Any]:
     """Run deterministic README quality and concept_guards checks on a practice manifest."""
     files = manifest.get("files") if isinstance(manifest, dict) else []
+    modality = str(manifest.get("modality", "")).strip() if isinstance(manifest, dict) else ""
     readme_issues: list[dict[str, Any]] = []
     concept_violations: list[dict[str, Any]] = []
 
@@ -526,6 +589,8 @@ def audit_practice_manifest(
 
             if role == "readme":
                 readme_issues.extend(check_readme_quality(content))
+                if modality == "timed_drill":
+                    readme_issues.extend(check_timed_drill_readme_no_hints(content))
                 concept_violations.extend(
                     check_text_concept_bounds(
                         content,
@@ -706,10 +771,23 @@ def main(argv: list[str] | None = None) -> int:
                 raise BoundsError(f"El manifiesto no es JSON válido: {exc}", code="invalid_json") from exc
             if not isinstance(manifest, dict):
                 raise BoundsError("El manifiesto debe ser un objeto JSON.", code="invalid_manifest")
-            target_cid = args.concept or str(manifest.get("concept_id", "")).strip() or None
-            allowed = _resolve_allowed_concepts(
-                repo_root, explicit_allowed=args.allowed, target_concept=target_cid
-            )
+            modality = str(manifest.get("modality", "")).strip()
+            if modality == "timed_drill" and args.allowed is None:
+                # Timed drills are strictly constrained to unlocked_concepts only (never active_concept).
+                progress_path = repo_root / "state" / "progreso.json"
+                allowed = []
+                if progress_path.is_file():
+                    try:
+                        prog = json.loads(progress_path.read_text(encoding="utf-8"))
+                        if isinstance(prog, dict) and isinstance(prog.get("unlocked_concepts"), list):
+                            allowed = [str(c).strip() for c in prog["unlocked_concepts"] if str(c).strip()]
+                    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                        allowed = []
+            else:
+                target_cid = args.concept or str(manifest.get("concept_id", "")).strip() or None
+                allowed = _resolve_allowed_concepts(
+                    repo_root, explicit_allowed=args.allowed, target_concept=target_cid
+                )
             result = audit_practice_manifest(
                 manifest, allowed_concepts=allowed, guards=guards, concept_titles=titles
             )
