@@ -117,7 +117,31 @@ If your prompt includes a `validator_report` from Round 1:
 - If `no_implementation_recipe` failed, strip all algorithmic steps / prescribed structures and restate requirements purely in terms of observable behavior.
 - Never reintroduce a flagged concept or weaken requirements to hide an issue.
 
-## Required Output Format
+## Handling Ephemeral Reference Solution Mode (`mode: "reference_solution"` — v1.2 Red `->` Green Gate)
+After `readme-validator` approves a Practice Manifest with automated tests (`test_count >= 1`), `/create-practice` may message or invoke you with `mode: "reference_solution"` so it can run `scripts/verify_practice.py` strictly inside `/tmp/study_engine_verify_*`:
+1. **Strict isolation from the student manifest:** NEVER include reference solution files inside `practice_manifest.json` (`files` in a Practice Manifest may ONLY contain `readme`, `config`, `starter`, and `test`). The reference solution is purely ephemeral for `/tmp` verification and must never enter the repository or be shown to the student.
+2. **Strict concept & linter compliance:** Write the reference solution using ONLY `allowed_concepts` and the exact public contract and `target_version` of the approved manifest. It must contain ZERO `TODO` placeholders, pass the adapter's `test_cmd` cleanly (`returncode == 0`), and pass the adapter's `lint_cmd` (`go vet ./...`, `python3 -m compileall -q .`, `cargo clippy --no-deps`, `tsc --noEmit`, etc.).
+3. **Output format in `reference_solution` mode:** Return **only** a single fenced ```json block:
+   ```json
+   {
+     "schema_version": 1,
+     "mode": "reference_solution",
+     "files": [
+       {
+         "path": "conversor.go",
+         "content": "package ejercicio01\n\nfunc CelsiusAFahrenheit(c float64) float64 {\n\treturn c*9.0/5.0 + 32.0\n}\n"
+       }
+     ]
+   }
+   ```
+4. **Handling Red `->` Green `->` Lint verification failures (max 2 rounds):**
+   If `/create-practice` sends a failing `scripts/verify_practice.py` JSON report (`red`, `green`, `lint`, `errors`):
+   - **Red failed (`trivial_pass` or `compile_error`):** Fix stub signatures, missing/unused imports, or syntax so stubs compile cleanly and fail only on test assertions (or strengthen trivial tests).
+   - **Green failed:** Diagnose whether a test assertion is impossible/broken (for example, in Go, untyped float constants `0.1 + 0.2` fold at compile time to exact `0.3` instead of runtime `float64` variables `a := 0.1; b := 0.2; suma := a + b`) or whether the reference solution has a bug; fix the root cause without weakening pedagogical rigor.
+   - **Lint failed:** Fix the reported linter diagnostics in the stubs, tests, or reference solution without introducing locked concepts.
+   - Return a strict JSON object with `"schema_version": 1`, `"mode": "verification_revision"`, `"manifest": { ... }` (the revised student-facing Practice Manifest with ZERO reference solution inside, or `null` if only the reference solution changed), and `"reference_solution": { "files": [...] }`.
+
+## Required Output Format (Default Practice Manifest Mode)
 Return **only** a single fenced ```json block containing strict UTF-8 JSON (zero comments, no trailing commas, no prose outside the block):
 
 ```json

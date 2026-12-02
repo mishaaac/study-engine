@@ -3,14 +3,16 @@ name: create-practice
 description: >-
   Select a practice modality, orchestrate the exercise-generator <->
   readme-validator loop (strict cap of 2 rounds, zero concept leakage beyond
-  active_concept + unlocked_concepts), and materialize brand-new exercises into
-  practica/ exclusively through the create-only scripts/scaffold_practice.py
-  without weakening the anti-cheat hook. Use when the user invokes /create-practice.
+  active_concept + unlocked_concepts), run the /tmp Red -> Green -> Lint
+  verification gate via scripts/verify_practice.py, and materialize brand-new
+  exercises into practica/ exclusively through the create-only
+  scripts/scaffold_practice.py without weakening the anti-cheat hook. Use when
+  the user invokes /create-practice.
 ---
 
 # Create Practice Skill (`/create-practice`)
 
-Orchestrate practice creation with strict pedagogical calibration, an independent **Generator `<->` Validator** audit loop (max 2 rounds), and **anti-cheat-preserving create-only materialization** into `practica/`.
+Orchestrate practice creation with strict pedagogical calibration, an independent **Generator `<->` Validator** audit loop (max 2 rounds), an isolated **`/tmp` Red `->` Green `->` Lint verification gate** (max 2 rounds, `scripts/verify_practice.py`), and **anti-cheat-preserving create-only materialization** into `practica/`.
 
 ## Non-Negotiable Rules
 - **Spanish for the student:** All conversation, modality options, `README.md`, and audit summaries must be in **Spanish** (professor tone).
@@ -23,7 +25,11 @@ Orchestrate practice creation with strict pedagogical calibration, an independen
   - `basic` (`isolated`/`combined`/`algorithm`): exact signatures + compilable starter with simple `TODO` + automated tests.
   - `intermediate` (`isolated`/`combined`/`algorithm`): problem statement + acceptance criteria + public boundary contract only + black-box tests (optional minimal boundary starter stub with `TODO`).
   - `advanced`, `local_project`, `github_project`: problem statement + acceptance criteria + public contract + student testing requirements; `0` starter files and `0` pre-written test files allowed so the student designs the architecture and writes their own tests from scratch.
-- **Strict 2-round cap:** Run at most **2 rounds** of `exercise-generator` `<->` `readme-validator`. Never loop infinitely and never materialize an exercise without `validator_report.approved == true`.
+- **Strict 2-round cap:** Run at most **2 rounds** of `exercise-generator` `<->` `readme-validator` AND at most **2 rounds** of the `/tmp` Red `->` Green `->` Lint verification gate. Never loop infinitely and never materialize an exercise without `validator_report.approved == true` (and `verify_practice.py` `ok == true` whenever executable tests exist).
+- **Ephemeral `/tmp` Red `->` Green `->` Lint gate (v1.2):**
+  - After `readme-validator` approves `.ai_kb/tmp/practice_manifest.json` and **before** invoking `scripts/scaffold_practice.py`, every executable practice with automated tests (`test_count >= 1`) MUST pass `scripts/verify_practice.py --staging-dir /tmp/study_engine_verify_* --cleanup --json`.
+  - Stage `README.md`, stubs, tests, config, and the ephemeral reference solution **exclusively inside `/tmp/study_engine_verify_*`** — **NEVER** write the reference solution inside the repository (not in `.ai_kb/tmp/`, not in `practice_manifest.json`, and never in `practica/`), and **NEVER** reveal it to the student.
+  - **Backward-compatible explicit skip:** If the exercise is purely theoretical/written with no executable code, or has `test_count == 0` (`level == "advanced"`, `local_project`, `github_project`), explicitly skip the Red `->` Green gate and state why.
 - **Preserve anti-cheat guardrails:**
   - **NEVER** call `write_file` or `edit_file` targeting `practica/` (physically blocked by `.agents/hooks.json` + `scripts/guard_workspace.py`).
   - **NEVER** use shell redirection (`>`, `tee`, inline Python/Node, etc.) to write inside `practica/`.
@@ -118,7 +124,59 @@ Note `next_prefix`, `target_subdir`, and `existing_folders`.
      - Explain transparently in Spanish which validation criterion failed after 2 rounds (e.g., concept dependency mismatch or missing prerequisite).
      - Suggest concrete next options (e.g., switch to a simpler `isolated` exercise or review the prerequisite concept). Stop cleanly.
 
-### 5. Deterministic Create-Only Materialization
+### 5. Red `->` Green `->` Lint Verification Gate in `/tmp` (Strict Max 2 Rounds — v1.2)
+Prevent broken, untestable, or lint-failing exercises (such as Go tests relying on compile-time untyped float constants like `0.1 + 0.2`) from ever reaching `practica/`.
+
+#### Explicit Skip Rule (Backward Compatibility)
+- **Skip this gate explicitly** if:
+  1. The exercise is purely theoretical/written with no executable code, OR
+  2. `test_count == 0` (e.g., `level == "advanced"`, `local_project`, or `github_project`, where the student designs architecture and writes their own automated tests from scratch).
+- When skipped, note the explicit reason and jump directly to **Step 6**.
+
+#### Verification Loop (When `test_count >= 1`, Hard Cap = 2 Rounds)
+
+##### Verification Round 1
+1. Obtain an **ephemeral reference solution** from `exercise-generator` (message the existing generator via `send_message` or invoke a fresh `exercise-generator` with `mode: "reference_solution"`, passing `.ai_kb/tmp/practice_manifest.json`, `allowed_concepts`, and the active adapter).
+   - **CONFIDENTIALITY RULE:** NEVER save the reference solution inside the repository (not even inside `.ai_kb/tmp/practice_manifest.json`), and NEVER print or show it to the student.
+2. Materialize an isolated temporary staging directory strictly inside `/tmp` (e.g., `/tmp/study_engine_verify_<unique>/`) containing:
+   - `stubs/` — all files from the approved manifest (`README.md`, `config`, `starter`, `test`).
+   - `solution/` — ONLY the ephemeral reference solution file(s) matching the relative paths inside `stubs/`.
+3. Execute the language-agnostic verifier (it reads `test_cmd` and `lint_cmd` from `adapters/<tech>.yaml` via `track.yaml`, or pass `--adapter <slug>` if needed):
+   ```bash
+   python3 scripts/verify_practice.py \
+     --staging-dir /tmp/study_engine_verify_<unique> \
+     --cleanup \
+     --json
+   ```
+   (`--cleanup` guarantees `verify_practice.py` deletes both its isolated working copy and `/tmp/study_engine_verify_<unique>` inside its `finally:` block, even on failure.)
+4. Inspect the deterministic JSON result `{ "ok", "red", "green", "lint", "cleanup", "errors" }`:
+   - Confirm `cleanup.work_dir_removed == true` and `cleanup.staging_removed == true` (if staging still exists for any reason, remove `/tmp/study_engine_verify_<unique>` immediately before proceeding).
+   - If `ok == true` -> **EXIT VERIFICATION LOOP** with `verify_rounds_used = 1` and proceed to **Step 6**.
+   - If `ok == false` -> proceed to **Verification Round 2 (final round)**.
+
+##### Verification Round 2 (Hard Cap = 2)
+1. Send the exact `verify_practice.py` JSON failure output (`red`, `green`, `lint`, `errors`) to `exercise-generator` instructing it to fix the root cause:
+   - `red.passed == false` (`trivial_pass` or `compile_error`): fix broken stub signatures/imports/syntax or strengthen tests so stubs compile cleanly and fail only assertions.
+   - `green.passed == false`: fix impossible/buggy test assertions (e.g., untyped constants vs runtime variables) or fix the reference solution without weakening pedagogical requirements.
+   - `lint.passed == false`: fix linter diagnostics (`go vet`, `clippy`, `tsc`, `compileall`, etc.) while remaining strictly inside `allowed_concepts`.
+2. If any student-facing manifest file (`README.md`, `config`, `starter`, `test`) was updated:
+   - Overwrite `.ai_kb/tmp/practice_manifest.json` (still **ZERO** reference solution inside the manifest!).
+   - Re-run `python3 scripts/check_concept_bounds.py manifest --manifest .ai_kb/tmp/practice_manifest.json --json`.
+   - Re-run `readme-validator` on the revised manifest and overwrite `.ai_kb/tmp/validator_report.json` (must remain `approved == true`).
+3. Stage the revised `stubs/` and ephemeral `solution/` inside a fresh `/tmp/study_engine_verify_<unique>_r2/` and run:
+   ```bash
+   python3 scripts/verify_practice.py \
+     --staging-dir /tmp/study_engine_verify_<unique>_r2 \
+     --cleanup \
+     --json
+   ```
+4. Check Round 2 `ok`:
+   - If `ok == true` -> confirm `/tmp/study_engine_verify_*` is completely cleaned up and proceed to **Step 6** (`verify_rounds_used = 2`).
+   - If `ok == false` -> **HARD STOP (NEVER EXCEED 2 ROUNDS, NEVER MATERIALIZE UNVERIFIED PRACTICE INTO `practica/`):**
+     - Ensure no `/tmp/study_engine_verify_*` directory remains.
+     - Explain transparently in Spanish which phase failed after 2 rounds (`Fase Roja`, `Fase Verde`, o `Linter`) without revealing any reference solution code, and suggest concrete next options. Stop cleanly.
+
+### 6. Deterministic Create-Only Materialization
 Run:
 ```bash
 python3 scripts/scaffold_practice.py \
@@ -128,15 +186,14 @@ python3 scripts/scaffold_practice.py \
   --json
 ```
 - Verify `ok == true` and note `relative_dir` and `files_created`.
+- Confirm zero reference solution files were created anywhere in the repository.
 - If `scaffold_practice.py` rejects the manifest (exit code 1), report the exact `error_es` transparently in Spanish without attempting any workaround.
-
-### 6. Sandbox Red-Phase Smoke Check (Read-Only)
-- **If `test_count >= 1` (`basic`, `intermediate`, `debug`):** Run the exercise's `test_command` once inside `<relative_dir>` via `run_command` (in standard Sandbox, strictly read-only) to confirm the starter template builds/parses cleanly and the automated tests fail as expected before the student implements their solution (red phase of TDD). If the test harness itself has a broken syntax/tooling error, notify the student honestly in Spanish rather than editing `practica/`.
-- **If `level == "advanced"` or `modality in {"local_project", "github_project"}` with `starter_count == 0` and `test_count == 0`:** Skip failing-test execution cleanly; verify read-only that `README.md` (and any `config` file) materialized properly in `<relative_dir>` so the student can architect both implementation and automated tests from scratch.
 
 ### 7. Present the Practice to the Student (Spanish)
 Report concisely in Spanish (professor tone):
 - Clickable `file://` link to `<relative_dir>/README.md` and list of created files.
-- Modality, level scaffolding mode, and confirmation of the independent audit (`Rondas: <1|2>/2`, `0 conceptos fugados fuera de active_concept + unlocked_concepts`, `sin receta de implementación`).
+- Modality, level scaffolding mode, and confirmation of both independent gates:
+  - Pedagogical audit: `Rondas: <1|2>/2`, `0 conceptos fugados fuera de active_concept + unlocked_concepts`, `sin receta de implementación`.
+  - Technical verification gate: `Compuerta Red -> Green -> Lint en /tmp: OK (rondas: <1|2>/2, staging efímero limpiado)` — OR explicit skip note when purely theoretical / `test_count == 0`.
 - Exact command to run tests locally inside `<relative_dir>` (and for `advanced`/projects, reminder to design their own architecture and author their own offline test suite).
 - Reminder that `practica/` is their hands-on coding zone (they can use `/hint` if stuck without spoiling the solution) and that once tests pass, they should run `/review-work`.

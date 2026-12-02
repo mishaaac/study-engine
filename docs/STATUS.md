@@ -1,8 +1,24 @@
 # Study Engine — Estado Actual
 
-- **Última actualización:** 2026-12-01
-- **Fase actual:** **v1.1 (Bloques 1 a 6) completada y verificada en `feat/v1.1-improvements`** -> **Fases 0 a 5 + v1.1 100% cerradas**, plantilla limpia lista para mergear `feat/v1.1-improvements` a `main` y sincronizar con tracks personales de estudio.
-- **Último hito cerrado:** **Study Engine v1.1 — Bloques 1 a 6 (Endurecimiento Pedagógico, Ingesta en Dos Fases, Expansión Delta, Cartas Desactualizadas + Mascotas Multi-Formato, Timed Drills y Briefing Diario `/start-day`)**
+- **Última actualización:** 2026-12-02
+- **Fase actual:** **v1.2 (Bloques 1 y 2) completada y verificada en `feat/v1.2-improvements`** -> **Fases 0 a 5 + v1.1 + v1.2 100% cerradas**, plantilla madre limpia lista para mergear `feat/v1.2-improvements` a `main` y sincronizar con tracks personales de estudio (retrocompatibilidad total con tracks v1.0/v1.1 como `study_engine_go`).
+- **Último hito cerrado:** **Study Engine v1.2 — Bloques 1 y 2 (Compuerta Red -> Green -> Lint en `/tmp` + Vista Limpia de Estudiante en VS Code)**
+  - **Bloque 1 — Verificación automática Red -> Green -> Lint en `/tmp` antes del scaffold (`/create-practice`):**
+    - Nuevo verificador determinista agnóstico de lenguaje `scripts/verify_practice.py` (librería estándar Python 3.9+) que lee `test_cmd` y `lint_cmd` desde `adapters/<tech>.yaml` (o `track.yaml`), aplica cárcel estricta en `/tmp` (rechazando rutas del repo, raíz temporal y enlaces simbólicos), valida fase **Red** (los stubs no pasan trivialmente y en lenguajes compilados se distingue error de compilación de fallo de aserción), fase **Green** (solución de referencia efímera supera `test_cmd`) y fase **Lint** (`lint_cmd` en verde), y garantiza limpieza en `finally` para que ninguna solución de referencia toque jamás `practica/`.
+    - Integrado en `.agents/agents/exercise-generator.md` y `.agents/skills/create-practice/SKILL.md` sin debilitar el hook anti-trampa (`guard_workspace.py`).
+    - Cobertura unitaria y de integración (Python + Go) en `tests/test_verify_practice.py`.
+  - **Bloque 2 — Vista limpia de estudiante en VS Code (`.vscode/settings.json`) + cierre v1.2:**
+    - Nuevo configurador determinista, idempotente y no destructivo `scripts/setup_workspace_view.py` (`--mode student` por defecto, `--mode dev`, `--root <ruta>`, `--json` con contrato `schema_version: 1`) que oculta la "sala de máquinas" (`.agents`, `.ai_kb`, `.github`, `adapters`, `docs`, `examples`, `scripts`, `state`, `tests`, `AGENTS.md`, `official_sources.yaml`) en `files.exclude` preservando cualquier ajuste previo del usuario, revierte limpiamente con `--mode dev` sin borrar reglas ajenas y rechaza sin sobrescribir archivos con JSON inválido o comentarios JSONC (`exit_code != 0`).
+    - Protección de la plantilla madre: `.vscode/settings.json` ignorado en `.gitignore` y verificación explícita en `scripts/validate_repo.py --check-clean-template` (exigiendo regla en `.gitignore` y ausencia de `.vscode/settings.json` en la plantilla limpia, manteniendo retrocompatibilidad total con tracks existentes en `doctor.py`).
+    - Integración automática en `.agents/skills/init-engine/SKILL.md`, actualización de `.agents/plugin.json` a `"version": "1.2.0"`, actualización de `AGENTS.md` y cobertura unitaria/CLI en `tests/test_setup_workspace_view.py`.
+  - **Verificación superada (v1.2 completa):**
+    - `python3 -m unittest discover -s tests -v`: **96/96 OK**
+    - `python3 scripts/validate_repo.py --check-clean-template --run-agy-validate`: **10/10 OK** (`0 FAIL`, `0 SKIP`)
+    - `python3 scripts/doctor.py`: **0 FAIL** (`9 OK | 2 INFO | 0 WARN | 0 FAIL`; `guard_workspace.py` **5/5 OK**, 4 adaptadores válidos, **16 SVGs** `go + python + generic` auditados)
+    - `agy plugin validate --strict --json .agents`: **0 errores, 0 warnings, 0 notas** (`skills: 14`, `agents: 5`, `hooks: 2`, `mcpServers: 1`, `findings: []`)
+    - Inventario verificado: **14 skills** (`.agents/skills/`), **5 subagentes** (`.agents/agents/`), **2 hooks** (`.agents/hooks.json`), **20 scripts** en librería estándar Python (`scripts/*.py`).
+    - Prueba de fuego aislada End-to-End en `/tmp/study_engine_v12_b2` (creación desde cero + `git status` limpio, idempotencia, merge no destructivo con ajustes previos, reversión limpia `--mode dev` y rechazo seguro ante JSONC sin sobrescribir) superada al 100%, carpeta temporal eliminada y plantilla madre verificada limpia.
+- **Hitos previos completados (v1.1 — Bloques 1 a 6):**
   - **Bloque 1 — Frontera estricta de conceptos y auditoría de quizzes:**
     - Nuevo motor determinista `scripts/check_concept_bounds.py` (`practice` y `quiz`) apoyado en `concept_guards` opcionales y retrocompatibles en `adapters/*.yaml` (Go, Python, TypeScript, Rust), integrado como compuerta pre-scaffold en `scripts/scaffold_practice.py`.
     - Nuevo subagente ligero `.agents/agents/quiz-validator.md` (`tools: [read_file]`) integrado en `/next-lesson`, `/start-day` y el hook `SessionStart` (`scripts/srs.py session-hook`) para anclar toda pregunta de quiz y repaso SRS estrictamente a `unlocked_concepts` y a las notas reales en `vault/01-Bloques-Teoricos/`.
@@ -45,6 +61,6 @@
   - Arranque siempre en `basic`, lista blanca estricta `unlocked_concepts` (reforzada determinísticamente por `check_concept_bounds.py` + `quiz-validator`) y regla pedagógica "especificar el *qué*, jamás el *cómo*" (`no_implementation_recipe: true`) con andamiaje gradual por nivel/modalidad.
   - Bloqueo físico anti-trampa mediante `PreToolUse` hook (`.agents/hooks.json` + `scripts/guard_workspace.py`) + canal exclusivo create-only `scripts/scaffold_practice.py` (`os.mkdir` + `O_CREAT | O_EXCL | O_NOFOLLOW`); `/publish-project` genera kits de portafolio fuera de `practica/` en `vault/03-Portafolio/<slug>/`.
   - Capa visual 100% determinista y offline (`scripts/render_infographic.py` + `scripts/rewards.py`): cero HTML libre del LLM, cero `npm`, cero `<script>`, soporte multi-formato `.webp` -> `.png` -> `.svg`, y alertas `outdated: true` no destructivas.
-  - Plantilla limpia garantizada en Git (`track.yaml` vacío, `state/` inicial con `progreso.json`, `error_patterns.json` y `rewards.json`, `libros_raw/`, `.ai_kb/`, `vault/`, `practica/` únicamente con `.gitkeep`, e `infografias/` únicamente con `.gitkeep` y `assets/`).
-- **Siguiente paso exacto:** Revisar el diff final en `feat/v1.1-improvements`, crear el commit del Bloque 6, mergear `feat/v1.1-improvements` a `main` y sincronizar los tracks personales (ej. `study_engine_go`).
+  - Plantilla limpia garantizada en Git (`track.yaml` vacío, `state/` inicial con `progreso.json`, `error_patterns.json` y `rewards.json`, `libros_raw/`, `.ai_kb/`, `vault/`, `practica/` únicamente con `.gitkeep`, `infografias/` únicamente con `.gitkeep` y `assets/`, y sin `.vscode/settings.json` commiteado).
+- **Siguiente paso exacto:** Revisar el diff final en `feat/v1.2-improvements`, crear el commit del Bloque 2 / cierre v1.2, mergear `feat/v1.2-improvements` a `main` y sincronizar los tracks personales (ej. `study_engine_go`, donde el alumno puede ejecutar `python3 scripts/setup_workspace_view.py --mode student`).
 - **Bloqueos / pendientes:** Ninguno.
