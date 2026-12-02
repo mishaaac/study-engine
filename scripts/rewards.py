@@ -24,6 +24,7 @@ Uses only the Python standard library (Python 3.9+). Never touches libros_raw/ o
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -325,6 +326,31 @@ def validate_rewards_schema(data: Any) -> dict[str, Any]:
                 f"state/rewards.json: cards['{cid}'].status inválido: {card.get('status')!r}.",
                 code="invalid_rewards_schema",
             )
+        # Optional v1.1 Bloque 4 fields (strictly backward-compatible with v1.0)
+        if "sources_count" in card and card["sources_count"] is not None:
+            sc = card["sources_count"]
+            if isinstance(sc, bool) or not isinstance(sc, int) or sc < 0:
+                raise RewardsError(
+                    f"state/rewards.json: cards['{cid}'].sources_count inválido: {sc!r}.",
+                    code="invalid_rewards_schema",
+                )
+        if "syllabus_hash" in card and card["syllabus_hash"] is not None:
+            if not isinstance(card["syllabus_hash"], str):
+                raise RewardsError(
+                    f"state/rewards.json: cards['{cid}'].syllabus_hash debe ser string o null.",
+                    code="invalid_rewards_schema",
+                )
+        if "outdated" in card and not isinstance(card["outdated"], bool):
+            raise RewardsError(
+                f"state/rewards.json: cards['{cid}'].outdated debe ser booleano.",
+                code="invalid_rewards_schema",
+            )
+        if "outdated_reason_es" in card and card["outdated_reason_es"] is not None:
+            if not isinstance(card["outdated_reason_es"], str):
+                raise RewardsError(
+                    f"state/rewards.json: cards['{cid}'].outdated_reason_es debe ser string.",
+                    code="invalid_rewards_schema",
+                )
 
     for mid, boss in data["boss_fights"].items():
         if not isinstance(boss, dict):
@@ -578,6 +604,76 @@ def _build_level_dossier_snapshot(
     }
 
 
+def compute_concept_syllabus_fingerprint(
+    concept_meta: dict[str, Any] | None,
+) -> tuple[int, str]:
+    """Deterministically compute (sources_count, syllabus_hash) for a syllabus concept.
+
+    Hashes normalized canonical content fields (`sources`, `context7_errata` notes/versions,
+    and `pending_subtopics`) while ignoring volatile ordering/metadata fields (`order`,
+    `module_id`, `pedagogical_band`, `kb_file`, `prerequisites`, `checked_at`, etc.).
+    """
+    if not isinstance(concept_meta, dict) or not concept_meta:
+        return 0, ""
+
+    raw_sources = concept_meta.get("sources")
+    norm_sources: list[dict[str, str]] = []
+    if isinstance(raw_sources, list):
+        for s in raw_sources:
+            if not isinstance(s, dict):
+                continue
+            norm_sources.append(
+                {
+                    "book": str(s.get("book", "")).strip(),
+                    "chapter": str(s.get("chapter", "")).strip(),
+                    "depth": str(s.get("depth", "")).strip(),
+                    "section_hint": " ".join(str(s.get("section_hint", "")).split()),
+                }
+            )
+    norm_sources.sort(
+        key=lambda x: (x["book"], x["chapter"], x["depth"], x["section_hint"])
+    )
+
+    raw_errata = concept_meta.get("context7_errata")
+    norm_errata: list[dict[str, str]] = []
+    if isinstance(raw_errata, list):
+        for e in raw_errata:
+            if not isinstance(e, dict):
+                continue
+            note = " ".join(str(e.get("note", "")).split())
+            if not note:
+                continue
+            norm_errata.append(
+                {
+                    "target_version": str(e.get("target_version", "")).strip(),
+                    "note": note,
+                }
+            )
+    norm_errata.sort(key=lambda x: (x["target_version"], x["note"]))
+
+    raw_pending = concept_meta.get("pending_subtopics")
+    norm_pending: list[str] = []
+    if isinstance(raw_pending, list):
+        norm_pending = sorted(
+            {
+                " ".join(str(p).split()).lower()
+                for p in raw_pending
+                if isinstance(p, str) and p.strip()
+            }
+        )
+
+    canonical = {
+        "sources": norm_sources,
+        "context7_errata": norm_errata,
+        "pending_subtopics": norm_pending,
+    }
+    encoded = json.dumps(
+        canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()[:16]
+    return len(norm_sources), digest
+
+
 def summarize_rewards(
     rewards: dict[str, Any],
     syllabus: dict[str, Any] | None = None,
@@ -601,6 +697,12 @@ def summarize_rewards(
     cards_compiled = sum(1 for c in cards.values() if c.get("status") == "compiled")
     cards_unlocked_pending = sum(1 for c in cards.values() if c.get("status") == "unlocked")
     cards_draft_locked = sum(1 for c in cards.values() if c.get("status") == "draft_locked")
+    outdated_card_ids = sorted(
+        str(cid)
+        for cid, c in cards.items()
+        if isinstance(c, dict) and c.get("status") == "compiled" and bool(c.get("outdated", False))
+    )
+    cards_outdated = len(outdated_card_ids)
 
     boss_available = sum(1 for b in boss_fights.values() if b.get("status") == "available")
     boss_defeated = sum(
@@ -631,6 +733,8 @@ def summarize_rewards(
         "cards_compiled": cards_compiled,
         "cards_pending_compile": cards_unlocked_pending,
         "cards_draft_locked": cards_draft_locked,
+        "cards_outdated": cards_outdated,
+        "outdated_card_ids": outdated_card_ids,
         "boss_total_modules": total_modules,
         "boss_available": boss_available,
         "boss_defeated": boss_defeated,
@@ -691,10 +795,12 @@ def evaluate_rewards(
     deltas: dict[str, list[str]] = {
         "newly_unlocked_cards": [],
         "draft_locked_cards": [],
+        "newly_outdated_cards": [],
         "newly_available_boss_fights": [],
         "newly_unlocked_secret_rooms": [],
         "newly_unlocked_levels": [],
     }
+    outdated_cards_report: list[dict[str, Any]] = []
 
     # --- Tier 1: Collectible Concept Cards (mastery_score >= 90) ---
     cards = rewards["cards"]
@@ -706,6 +812,12 @@ def evaluate_rewards(
         title_es = str(c_meta.get("title") or cid)
         module_id = str(c_meta.get("module_id") or "")
         level = str(c_meta.get("level") or progress.get("current_level", "basic"))
+        cur_sources_count, cur_syllabus_hash = compute_concept_syllabus_fingerprint(c_meta)
+        needs_exp = bool(c_state.get("needs_expansion", False))
+        raw_pending_sub = c_meta.get("pending_subtopics")
+        has_pending_subtopics = isinstance(raw_pending_sub, list) and any(
+            isinstance(x, str) and x.strip() for x in raw_pending_sub
+        )
 
         existing = cards.get(cid)
         if existing is None:
@@ -756,6 +868,75 @@ def evaluate_rewards(
                 html_rel = existing.get("html_path")
                 if not html_rel or not (repo_root / html_rel).is_file():
                     existing["status"] = "unlocked"
+                    existing["outdated"] = False
+                    existing["outdated_reason_es"] = ""
+                else:
+                    # Never downgrade status from "compiled"; check syllabus/delta drift
+                    was_outdated = bool(existing.get("outdated", False))
+                    prev_count = existing.get("sources_count")
+                    prev_hash = existing.get("syllabus_hash")
+                    if prev_hash is None and prev_count is None:
+                        # Strict backward compatibility for v1.0 compiled cards
+                        if was_outdated or needs_exp or has_pending_subtopics:
+                            existing["outdated"] = True
+                            existing["outdated_reason_es"] = (
+                                "Expansión delta multi-libro pendiente; recompila la carta al completarla."
+                                if (needs_exp or has_pending_subtopics)
+                                else "Expansión delta completada; recompila la carta para incorporar el nuevo contenido."
+                            )
+                            if not was_outdated:
+                                deltas["newly_outdated_cards"].append(cid)
+                        else:
+                            if cur_syllabus_hash:
+                                existing["sources_count"] = cur_sources_count
+                                existing["syllabus_hash"] = cur_syllabus_hash
+                            existing["outdated"] = False
+                            existing["outdated_reason_es"] = ""
+                    else:
+                        hash_changed = bool(cur_syllabus_hash) and bool(prev_hash) and (cur_syllabus_hash != prev_hash)
+                        count_changed = (
+                            isinstance(prev_count, int)
+                            and not isinstance(prev_count, bool)
+                            and bool(c_meta)
+                            and cur_sources_count != prev_count
+                        )
+                        if hash_changed or count_changed or needs_exp or has_pending_subtopics:
+                            if needs_exp or has_pending_subtopics:
+                                reason = "Expansión delta multi-libro pendiente; recompila la carta al completarla."
+                            elif isinstance(prev_count, int) and cur_sources_count > prev_count:
+                                reason = (
+                                    f"Nuevas fuentes en el temario ({prev_count} → {cur_sources_count}); "
+                                    "recompila para incorporar la nueva profundidad."
+                                )
+                            elif isinstance(prev_count, int) and cur_sources_count < prev_count:
+                                reason = (
+                                    f"Fuentes del temario actualizadas ({prev_count} → {cur_sources_count}); "
+                                    "recompila para sincronizar la carta."
+                                )
+                            else:
+                                reason = (
+                                    "El temario o erratas de Context7 del concepto cambiaron "
+                                    "desde la última compilación."
+                                )
+                            existing["outdated"] = True
+                            existing["outdated_reason_es"] = reason
+                            if not was_outdated:
+                                deltas["newly_outdated_cards"].append(cid)
+                        else:
+                            existing["outdated"] = False
+                            existing["outdated_reason_es"] = ""
+
+                    if bool(existing.get("outdated", False)):
+                        outdated_cards_report.append(
+                            {
+                                "concept_id": cid,
+                                "title_es": title_es,
+                                "html_path": str(html_rel),
+                                "sources_count_compiled": existing.get("sources_count"),
+                                "sources_count_current": cur_sources_count,
+                                "reason_es": str(existing.get("outdated_reason_es") or ""),
+                            }
+                        )
 
     # --- Tier 2: Module Boss Fights & Cheat Sheets ---
     boss_fights = rewards["boss_fights"]
@@ -891,6 +1072,7 @@ def evaluate_rewards(
         save_rewards(repo_root, rewards)
 
     summary = summarize_rewards(rewards, syllabus, tech_slug)
+    outdated_cards_report.sort(key=lambda item: item["concept_id"])
     return {
         "schema_version": SCHEMA_VERSION,
         "ok": True,
@@ -900,6 +1082,7 @@ def evaluate_rewards(
         "current_level": str(progress.get("current_level", "basic")),
         "deltas": deltas,
         "summary": summary,
+        "outdated_cards": outdated_cards_report,
         "locked_secret_rooms": locked_secret_rooms,
         "rewards": rewards,
     }
@@ -1176,9 +1359,14 @@ def _render_human(result: dict[str, Any]) -> str:
     action = result.get("action", "")
     if action in ("sync", "status"):
         s = result["summary"]
+        outdated_suffix = (
+            f" | {s['cards_outdated']} desactualizada(s)"
+            if s.get("cards_outdated", 0) > 0
+            else ""
+        )
         lines = [
             f"=== El Laberinto ({action}) — {result['date']} ===",
-            f"Cartas (Nivel 1)   : {s['cards_compiled']} compiladas | {s['cards_pending_compile']} listas | {s['cards_draft_locked']} borrador bloqueado",
+            f"Cartas (Nivel 1)   : {s['cards_compiled']} compiladas | {s['cards_pending_compile']} listas | {s['cards_draft_locked']} borrador bloqueado{outdated_suffix}",
             f"Jefes (Nivel 2)    : {s['boss_defeated']}/{s['boss_total_modules']} derrotados | {s['cheatsheets_compiled']} Cheat Sheets | {s['boss_available']} abiertos",
             f"Secretas (Nivel 3) : {s['secret_rooms_unlocked']}/{s['secret_rooms_total']} desbloqueadas | {s['deep_dives_compiled']} Deep Dives | {s['side_quests_completed']} Side Quests",
             f"Ascenso (Nivel 4)  : {s['dossiers_compiled']}/{s['dossiers_unlocked']} Dossiers | {s['interviews_passed']}/{s['interviews_available']} Entrevistas aprobadas",

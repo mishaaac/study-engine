@@ -57,11 +57,11 @@ core rules: **always interact with the student in Spanish** (professor tone) and
      - `languages: { student_facing: "es", technical: "en" }`
    - Write `track.yaml` and re-read it to verify valid YAML structure and exact schema keys.
 
-4. **Check or generate track mascot pack (`infografias/assets/mascots/<technology_slug>/`):**
-   - Inspect whether `infografias/assets/mascots/<technology_slug>/` already exists with its 4 base poses (`professor.svg`, `pointer.svg`, `warning.svg`, `celebrate.svg`):
-     - **If it already exists** (e.g., native bundled packs `go` or `python`, or an already-installed custom pack): inform the student warmly in Spanish that their native visual mascot pack is ready for **El Laberinto** (`/labyrinth`).
+4. **Check, generate, or import track mascot pack (`infografias/assets/mascots/<technology_slug>/`):**
+   - Inspect whether `infografias/assets/mascots/<technology_slug>/` already exists with its 4 base poses (`professor`, `pointer`, `warning`, `celebrate` in `.webp`, `.png`, or `.svg`, resolved offline in strict `.webp` -> `.png` -> `.svg` order):
+     - **If it already exists** (e.g., native bundled packs `go` or `python`, or an already-installed custom pack): inform the student warmly in Spanish that their native visual mascot pack is ready for **El Laberinto** (`/labyrinth`) and mention they can optionally upgrade it with local `.webp`/`.png` artwork via `/labyrinth mascot` (`install-mascot --source-dir`, keeping `.svg` fallbacks intact).
      - **If it does NOT exist** (e.g., `rust`, `typescript`, `elixir`, `java`, etc.):
-       - Explain briefly in Spanish that Study Engine includes a fallback `generic/` mascot, and **offer to generate a custom Catppuccin Mocha Peach vector mascot pack** (4 base poses: `professor`, `pointer`, `warning`, `celebrate`, plus optional themed scenes) specifically for `<technology>`.
+       - Explain briefly in Spanish that Study Engine includes a fallback `generic/` mascot, and **offer to either generate a custom Catppuccin Mocha Peach vector SVG pack** (4 base poses: `professor`, `pointer`, `warning`, `celebrate`, plus optional themed scenes) **or import a local folder of `.webp`/`.png`/`.svg` images** (`--source-dir`, with optional attribution in `infografias/assets/mascots/CREDITS.md`) specifically for `<technology>`.
        - If the student accepts:
          1. Draft a compact UTF-8 JSON spec in `.ai_kb/tmp/mascot_<technology_slug>.json` containing `"poses"` (`professor`, `pointer`, `warning`, `celebrate`, plus optional scenes) with clean, lightweight Catppuccin Mocha Peach SVGs (`xmlns="http://www.w3.org/2000/svg"`, `viewBox="0 0 220 220"`, `role="img"`, `<title>`, palette `#181825`/`#313244`/`#fab387`/`#a6e3a1`/`#f38ba8`/`#cba6f7`, zero `<script>`, zero `on*`, zero `<foreignObject>`).
          2. Install deterministically via:

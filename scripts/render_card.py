@@ -447,9 +447,12 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
 
     lab_info = snapshot.get("labyrinth", {})
     lab_s = lab_info.get("summary") or summarize_rewards(build_initial_rewards())
+    outdated_count = int(lab_s.get("cards_outdated", 0) or 0)
+    outdated_ids_list = list(lab_s.get("outdated_card_ids", []))
+    outdated_suffix = f" | {outdated_count} desact." if outdated_count > 0 else ""
     cards_line = (
         f"{lab_s['cards_compiled']}/{lab_s['cards_total_syllabus']} compiladas "
-        f"({lab_s['cards_pending_compile']} listas | {lab_s['cards_draft_locked']} borrador)"
+        f"({lab_s['cards_pending_compile']} listas | {lab_s['cards_draft_locked']} borrador{outdated_suffix})"
     )
     rooms_line = (
         f"Jefes {lab_s['boss_defeated']} ({lab_s['cheatsheets_compiled']} CS) | "
@@ -461,6 +464,20 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
             sep,
             _box_line("EL LABERINTO (RECOMPENSAS)", inner),
             *_box_wrapped("Cartas     : ", cards_line, inner),
+            *(
+                _box_wrapped(
+                    "Recompilar : ",
+                    ", ".join(outdated_ids_list[:3])
+                    + (
+                        f" (+{outdated_count - 3} más)"
+                        if outdated_count > 3
+                        else ""
+                    ),
+                    inner,
+                )
+                if outdated_count > 0
+                else []
+            ),
             *_box_wrapped("Salas      : ", rooms_line, inner),
         ]
     )
@@ -533,6 +550,7 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         f"active_error_patterns: {ep_counts['active']}",
         f"cards_unlocked: {lab_s['cards_unlocked_total']}",
         f"cards_compiled: {lab_s['cards_compiled']}",
+        f"cards_outdated: {int(lab_s.get('cards_outdated', 0) or 0)}",
         f"boss_fights_defeated: {lab_s['boss_defeated']}",
         f"secret_rooms_unlocked: {lab_s['secret_rooms_unlocked']}",
         f"last_study_date: {last_study_yaml}",
@@ -556,7 +574,13 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
             else []
         ),
         f"> - **Radar de anti-patrones:** {ep_counts['active']} activos | {ep_counts['improving']} mejorando | {ep_counts['resolved']} resueltos",
-        f"> - **El Laberinto:** {lab_s['cards_compiled']}/{lab_s['cards_total_syllabus']} cartas ({lab_s['cards_draft_locked']} borrador) | Jefes: {lab_s['boss_defeated']} ({lab_s['cheatsheets_compiled']} CS) | Secretas: {lab_s['secret_rooms_unlocked']}/{lab_s['secret_rooms_total']} | Dossiers: {lab_s['dossiers_compiled']}",
+        f"> - **El Laberinto:** {lab_s['cards_compiled']}/{lab_s['cards_total_syllabus']} cartas ({lab_s['cards_draft_locked']} borrador"
+        + (
+            f" | {lab_s['cards_outdated']} desactualizada(s)"
+            if int(lab_s.get("cards_outdated", 0) or 0) > 0
+            else ""
+        )
+        + f") | Jefes: {lab_s['boss_defeated']} ({lab_s['cheatsheets_compiled']} CS) | Secretas: {lab_s['secret_rooms_unlocked']}/{lab_s['secret_rooms_total']} | Dossiers: {lab_s['dossiers_compiled']}",
         f"> - **Siguiente ascenso:** {snapshot['next_level_gate_es']}",
         "> - **Mapa visual:** [[00-Mapa-Ruta.canvas|Abrir Mapa de Ruta en Obsidian]]",
         f"> - **Álbum del Laberinto:** [Abrir infografias/index.html](../infografias/index.html) ({album_status_note})",
@@ -702,7 +726,12 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
             "## El Laberinto (Recompensas e Infografías)",
             "",
             f"- **Álbum coleccionable:** [Abrir Álbum del Laberinto (`infografias/index.html`)](../infografias/index.html) ({album_status_note})",
-            f"- **Nivel 1 · Cartas:** {lab_s['cards_compiled']} compiladas · {lab_s['cards_pending_compile']} listas para compilar · {lab_s['cards_draft_locked']} borrador bloqueado (`< 90%`)",
+            f"- **Nivel 1 · Cartas:** {lab_s['cards_compiled']} compiladas · {lab_s['cards_pending_compile']} listas para compilar · {lab_s['cards_draft_locked']} borrador bloqueado (`< 90%`)"
+            + (
+                f" · {lab_s['cards_outdated']} desactualizada(s) (recompilar en `/labyrinth`)"
+                if int(lab_s.get("cards_outdated", 0) or 0) > 0
+                else ""
+            ),
             f"- **Nivel 2 · Jefes de módulo:** {lab_s['boss_defeated']}/{lab_s['boss_total_modules']} derrotados · {lab_s['cheatsheets_compiled']} Cheat Sheets imprimibles",
             f"- **Nivel 3 · Salas Secretas:** {lab_s['secret_rooms_unlocked']}/{lab_s['secret_rooms_total']} abiertas · {lab_s['deep_dives_compiled']} Deep Dives · {lab_s['side_quests_completed']} Side Quests",
             f"- **Nivel 4 · Dossiers y Entrevistas:** {lab_s['dossiers_compiled']}/{lab_s['dossiers_unlocked']} Dossiers · {lab_s['interviews_passed']}/{lab_s['interviews_available']} Entrevistas aprobadas",
@@ -712,7 +741,10 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
     compiled_links: list[str] = []
     for cid, c in sorted(lab_rewards.get("cards", {}).items()):
         if c.get("status") == "compiled" and c.get("html_path"):
-            compiled_links.append(f"- Carta `{cid}`: [{c.get('title_es') or cid}](../{c['html_path']})")
+            outdated_mark = " — ⚠️ desactualizada (recompilar en `/labyrinth`)" if c.get("outdated") else ""
+            compiled_links.append(
+                f"- Carta `{cid}`: [{c.get('title_es') or cid}](../{c['html_path']}){outdated_mark}"
+            )
     for mid, b in sorted(lab_rewards.get("boss_fights", {}).items()):
         if b.get("status") == "cheat_sheet_compiled" and b.get("cheat_sheet_path"):
             compiled_links.append(f"- Cheat Sheet `{mid}`: [{b.get('title_es') or mid}](../{b['cheat_sheet_path']})")

@@ -310,7 +310,11 @@ Evaluado y persistido exclusivamente por `scripts/rewards.py` y actualizado en c
       "compiled_at": "2026-11-23",
       "html_path": "infografias/conceptos/slices-y-maps-go.html",
       "mascot_pose": "pointer",
-      "layout_mode": "bento"
+      "layout_mode": "bento",
+      "sources_count": 1,
+      "syllabus_hash": "9a4f1c2e7b3081d5",
+      "outdated": false,
+      "outdated_reason_es": ""
     }
   },
   "boss_fights": {
@@ -383,5 +387,10 @@ Valores válidos de estado:
 - `secret_rooms[id].status`: `"unlocked"` | `"deep_dive_compiled"` | `"completed"` (`side_quest_status`: `"available"` | `"in_progress"` | `"completed"`)
 - `level_dossiers[level].status`: `"unlocked"` | `"compiled"`
 - `interviews[level].status`: `"available"` | `"completed"` (`passed == true` cuando `best_score >= 4` de `5`)
+
+> **Retrocompatibilidad y Alerta de Cartas Desactualizadas (v1.1 Bloque 4):** en cada entrada de `cards[id]`, los campos `sources_count` (`int | null`), `syllabus_hash` (`str | null`, huella SHA-256 determinista de `sources`, `context7_errata` sin `checked_at`, y `pending_subtopics`), `outdated` (`boolean`, defecto `false`) y `outdated_reason_es` (`str`, defecto `""`) son **opcionales**.
+> - Cuando una carta se compila (`scripts/render_infographic.py concept`), registra `sources_count`, `syllabus_hash` y limpia `outdated: false`.
+> - Si `.ai_kb/syllabus.json` recibe nuevas fuentes, cambios de erratas o una expansión delta en un concepto cuya carta ya estaba `compiled`, `scripts/rewards.py sync` mantiene **siempre** `status: "compiled"` (jamás borra ni degrada la carta) y marca `outdated: true` hasta su recompilación en `/labyrinth`.
+> - **Migración segura desde `rewards.json` v1.0:** si una carta `compiled` previa carece de `sources_count` y `syllabus_hash`, `rewards.py sync` ancla la huella actual con `outdated: false` cuando el concepto no tiene expansión pendiente (evitando falsos positivos masivos), y la marca `outdated: true` si ya tiene `needs_expansion: true` o `pending_subtopics` activos.
 
 ---

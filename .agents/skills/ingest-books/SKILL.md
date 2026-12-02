@@ -228,12 +228,17 @@ Build or incrementally enrich Study Engine's private knowledge base (`.ai_kb/syl
    rm -rf .ai_kb/tmp/drafts
    ```
 
-5. **Deterministic Delta Expansion Sync (`state/progreso.json` — v1.1 Bloque 3):**
+5. **Deterministic Delta Expansion & Outdated Cards Sync (`state/progreso.json` + `state/rewards.json` — v1.1 Bloques 3–4):**
    - If `state/progreso.json` exists, run:
      ```bash
      python3 scripts/update_mastery.py sync-expansions --json
      ```
    - Inspect `newly_flagged`, `pending_expansions`, and `unchanged_mastered` (mastered concepts with new `pending_subtopics` receive `needs_expansion: true` + safe floor `80%` while remaining `mastered` and in `unlocked_concepts`; minor nuances stay untouched).
+   - If `state/rewards.json` exists, also synchronize Labyrinth rewards so any previously compiled concept card enriched by the new book is deterministically flagged `outdated: true` (never deleted or downgraded):
+     ```bash
+     python3 scripts/rewards.py sync --json
+     ```
+     Note `deltas.newly_outdated_cards` and `outdated_cards` to mention briefly in the Spanish summary (inviting the student to recompile via `/labyrinth` when ready).
 
 ### 7. Post-Verification, Optional Canvas Sync & Spanish Report
 1. Validate `.ai_kb/syllabus.json` and `.ai_kb/ingestion_log.json` deterministically:

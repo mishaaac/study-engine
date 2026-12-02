@@ -35,12 +35,21 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from doctor import parse_simple_yaml  # noqa: E402
+from doctor import (  # noqa: E402
+    DEFAULT_MAX_MASCOT_BYTES,
+    MASCOT_ALLOWED_EXTENSIONS,
+    MASCOT_IGNORED_METADATA_FILES,
+    find_pose_asset,
+    inspect_png_bytes,
+    inspect_webp_bytes,
+    parse_simple_yaml,
+)
 from error_patterns import load_error_patterns, summarize_error_patterns  # noqa: E402
 from rewards import (  # noqa: E402
     CARD_UNLOCK_MIN_MASTERY,
     LEVEL_LABELS_ES,
     RewardsError,
+    compute_concept_syllabus_fingerprint,
     evaluate_rewards,
     save_rewards,
 )
@@ -192,6 +201,26 @@ def _atomic_write_text(target_path: Path, text: str) -> None:
         raise
 
 
+def _atomic_write_bytes(target_path: Path, data: bytes) -> None:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target_path.name}.",
+        suffix=".tmp",
+        dir=str(target_path.parent),
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(str(tmp_path), str(target_path))
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def _load_json_spec(input_arg: str) -> dict[str, Any]:
     if input_arg == "-":
         raw = sys.stdin.read()
@@ -294,7 +323,10 @@ def resolve_mascot_rel_path(
     *,
     prefix: str,
 ) -> tuple[str, str]:
-    """Resolve mascot SVG path: <tech>/<pose> -> generic/<pose> -> <tech>/professor -> generic/professor."""
+    """Resolve mascot path with strict format priority (.webp -> .png -> .svg).
+
+    Pack/pose fallback order: <tech>/<pose> -> generic/<pose> -> <tech>/professor -> generic/professor.
+    """
     clean_slug = re.sub(r"[^a-z0-9-]+", "", (technology_slug or "").strip().lower())
     clean_pose = (pose or "professor").strip().lower()
     if not KEBAB_RE.match(clean_pose):
@@ -310,8 +342,9 @@ def resolve_mascot_rel_path(
     candidates.append(("generic", "professor"))
 
     for pack, pose_name in candidates:
-        if (mascots_root / pack / f"{pose_name}.svg").is_file():
-            return f"{prefix}assets/mascots/{pack}/{pose_name}.svg", pose_name
+        matched = find_pose_asset(mascots_root / pack, pose_name)
+        if matched is not None:
+            return f"{prefix}assets/mascots/{pack}/{matched.name}", pose_name
 
     return f"{prefix}assets/mascots/generic/professor.svg", "professor"
 
@@ -320,16 +353,26 @@ def _is_wide_mascot(repo_root: Path, mascot_href: str, pose: str) -> bool:
     if pose in WIDE_SCENE_POSES:
         return True
     rel = mascot_href.removeprefix("../")
-    svg_path = repo_root / "infografias" / rel
-    if not svg_path.is_file():
+    asset_path = repo_root / "infografias" / rel
+    if not asset_path.is_file():
         return False
+    ext = asset_path.suffix.lower()
     try:
-        root = ET.fromstring(svg_path.read_text(encoding="utf-8"))
-        vb = str(root.attrib.get("viewBox", "")).replace(",", " ").split()
-        if len(vb) == 4:
-            w = float(vb[2])
-            h = float(vb[3])
-            return h > 0 and (w / h) >= 1.25
+        if ext == ".svg":
+            root = ET.fromstring(asset_path.read_text(encoding="utf-8"))
+            vb = str(root.attrib.get("viewBox", "")).replace(",", " ").split()
+            if len(vb) == 4:
+                w = float(vb[2])
+                h = float(vb[3])
+                return h > 0 and (w / h) >= 1.25
+        elif ext == ".png":
+            dims = inspect_png_bytes(asset_path.read_bytes())
+            if dims is not None:
+                return dims[1] > 0 and (dims[0] / dims[1]) >= 1.25
+        elif ext == ".webp":
+            dims = inspect_webp_bytes(asset_path.read_bytes())
+            if dims is not None:
+                return dims[1] > 0 and (dims[0] / dims[1]) >= 1.25
     except (OSError, UnicodeDecodeError, ET.ParseError, ValueError):
         return False
     return False
@@ -436,6 +479,294 @@ def cmd_install_mascot(
         "base_poses": list(REQUIRED_BASE_MASCOT_POSES),
         "extra_scenes": extra_scenes,
         "files_written": files_written,
+    }
+
+
+def _upsert_mascot_credits(
+    repo_root: Path,
+    *,
+    slug: str,
+    formats: list[str],
+    author: str = "",
+    license_name: str = "",
+    source: str = "",
+    notes: str = "",
+    raw_credits_md: str = "",
+) -> str:
+    """Atomically upsert an attribution block for `slug` in infografias/assets/mascots/CREDITS.md."""
+    credits_path = repo_root / "infografias" / "assets" / "mascots" / "CREDITS.md"
+    start_marker = f"<!-- mascot-credits:{slug}:start -->"
+    end_marker = f"<!-- mascot-credits:{slug}:end -->"
+
+    fmt_label = ", ".join(sorted({f.lstrip(".") for f in formats}))
+    block_lines: list[str] = [
+        start_marker,
+        f"### Pack `{slug}` (`infografias/assets/mascots/{slug}/`)",
+        "",
+    ]
+    if any(x.strip() for x in (author, license_name, source, notes)):
+        if author.strip():
+            block_lines.append(f"- **Autor / Creador:** {author.strip()}")
+        if license_name.strip():
+            block_lines.append(f"- **Licencia:** {license_name.strip()}")
+        if source.strip():
+            block_lines.append(f"- **Fuente:** {source.strip()}")
+        if fmt_label:
+            block_lines.append(f"- **Formatos instalados:** `{fmt_label}`")
+        if notes.strip():
+            block_lines.append(f"- **Notas:** {notes.strip()}")
+    elif raw_credits_md.strip():
+        cleaned = raw_credits_md.strip()
+        if fmt_label:
+            block_lines.append(f"- **Formatos instalados:** `{fmt_label}`")
+            block_lines.append("")
+        block_lines.append(cleaned)
+    block_lines.append(end_marker)
+    block_text = "\n".join(block_lines) + "\n"
+
+    if credits_path.is_file():
+        existing = credits_path.read_text(encoding="utf-8")
+        pattern = re.compile(
+            re.escape(start_marker) + r".*?" + re.escape(end_marker) + r"\n?",
+            re.DOTALL,
+        )
+        if pattern.search(existing):
+            updated = pattern.sub(block_text, existing)
+        else:
+            sep = "\n" if existing.endswith("\n\n") else ("\n\n" if existing.endswith("\n") else "\n\n")
+            updated = existing + sep + block_text
+    else:
+        header = (
+            "# Créditos y Licencias de Mascotas — Study Engine\n\n"
+            "Registro de atribución para packs instalados en `infografias/assets/mascots/`.\n\n"
+            "## Packs personalizados instalados\n\n"
+        )
+        updated = header + block_text
+
+    _atomic_write_text(credits_path, updated)
+    return "infografias/assets/mascots/CREDITS.md"
+
+
+def cmd_install_mascot_from_dir(
+    repo_root: Path,
+    *,
+    slug: str,
+    source_dir: Path,
+    force: bool,
+    max_bytes: int = DEFAULT_MAX_MASCOT_BYTES,
+    credits_author: str = "",
+    credits_license: str = "",
+    credits_source: str = "",
+    credits_notes: str = "",
+) -> dict[str, Any]:
+    """Validate (pure stdlib magic bytes + SVG whitelist) and atomically install local mascot assets."""
+    clean_slug = slug.strip().lower()
+    if not KEBAB_RE.match(clean_slug):
+        raise InfographicError(
+            f"Slug de mascota inválido: {slug!r}. Usa kebab-case ASCII (ej. 'go', 'rust').",
+            code="invalid_mascot_slug",
+        )
+    if clean_slug == "generic":
+        raise InfographicError(
+            "Está prohibido sobrescribir el pack base 'generic'. Usa el slug de tu tecnología.",
+            code="reserved_mascot_slug",
+        )
+    if max_bytes <= 0:
+        raise InfographicError(
+            f"--max-bytes debe ser un entero positivo (recibido: {max_bytes}).",
+            code="invalid_max_bytes",
+        )
+    if not source_dir.exists() or not source_dir.is_dir():
+        raise InfographicError(
+            f"No se encontró la carpeta de origen: {source_dir}",
+            code="missing_source_dir",
+        )
+
+    target_dir = repo_root / "infografias" / "assets" / "mascots" / clean_slug
+    existing_assets = (
+        sorted(
+            p
+            for p in target_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in MASCOT_ALLOWED_EXTENSIONS
+        )
+        if target_dir.is_dir()
+        else []
+    )
+    overwritten = bool(existing_assets)
+    if existing_assets and not force:
+        raise InfographicError(
+            f"El pack de mascota 'infografias/assets/mascots/{clean_slug}/' ya existe "
+            f"({len(existing_assets)} archivos). Usa --force para añadir/actualizar sus recursos "
+            "(se preservarán los SVGs de respaldo existentes).",
+            code="mascot_pack_exists",
+        )
+
+    # All-or-nothing strict validation before writing any file
+    staged_files: dict[str, bytes] = {}
+    seen_targets: dict[str, str] = {}
+    poses_found: set[str] = set()
+    formats_used: set[str] = set()
+
+    for entry in sorted(source_dir.iterdir(), key=lambda p: p.name):
+        if entry.name in MASCOT_IGNORED_METADATA_FILES:
+            continue
+        if entry.is_symlink():
+            raise InfographicError(
+                f"No se permiten enlaces simbólicos en el pack de mascota: '{entry.name}'.",
+                code="unsafe_symlink",
+            )
+        if entry.is_dir():
+            raise InfographicError(
+                f"No se permiten subcarpetas dentro de --source-dir: '{entry.name}'. "
+                "Coloca las poses directamente en la carpeta raíz.",
+                code="invalid_source_layout",
+            )
+
+        ext = entry.suffix.lower()
+        if ext not in MASCOT_ALLOWED_EXTENSIONS:
+            raise InfographicError(
+                f"Formato no permitido en '{entry.name}': solo se aceptan .webp, .png y .svg.",
+                code="unsupported_mascot_format",
+            )
+
+        pose_key = entry.stem.strip().lower()
+        if not KEBAB_RE.match(pose_key):
+            raise InfographicError(
+                f"Nombre de pose inválido en '{entry.name}'. Usa kebab-case ASCII "
+                "(ej. professor.webp, pointer.png, warning.svg, celebrate.svg).",
+                code="invalid_pose_name",
+            )
+
+        target_name = f"{pose_key}{ext}"
+        if target_name in seen_targets:
+            raise InfographicError(
+                f"Colisión de nombre case-insensitive detectada: '{seen_targets[target_name]}' "
+                f"y '{entry.name}' resuelven ambos a '{target_name}'.",
+                code="duplicate_mascot_file",
+            )
+        seen_targets[target_name] = entry.name
+
+        try:
+            raw_bytes = entry.read_bytes()
+        except OSError as exc:
+            raise InfographicError(
+                f"No se pudo leer '{entry.name}': {exc}",
+                code="unreadable_mascot_file",
+            ) from exc
+
+        if not raw_bytes:
+            raise InfographicError(
+                f"El archivo '{entry.name}' está vacío (0 bytes).",
+                code="invalid_mascot_file",
+            )
+        if len(raw_bytes) > max_bytes:
+            raise InfographicError(
+                f"El archivo '{entry.name}' excede el límite máximo ({len(raw_bytes)} bytes > {max_bytes} bytes).",
+                code="mascot_file_too_large",
+            )
+
+        if ext == ".png":
+            if inspect_png_bytes(raw_bytes) is None:
+                raise InfographicError(
+                    f"Magic bytes PNG inválidos en '{entry.name}': "
+                    "se esperaba firma \\x89PNG\\r\\n\\x1a\\n y cabecera IHDR válida.",
+                    code="invalid_magic_bytes",
+                )
+            staged_files[target_name] = raw_bytes
+        elif ext == ".webp":
+            if inspect_webp_bytes(raw_bytes) is None:
+                raise InfographicError(
+                    f"Magic bytes WebP inválidos en '{entry.name}': "
+                    "se esperaba cabecera RIFF....WEBP con chunk VP8/VP8L/VP8X válido.",
+                    code="invalid_magic_bytes",
+                )
+            staged_files[target_name] = raw_bytes
+        elif ext == ".svg":
+            try:
+                svg_text = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise InfographicError(
+                    f"El SVG '{entry.name}' no es UTF-8 válido: {exc}",
+                    code="invalid_mascot_svg",
+                ) from exc
+            sanitized = sanitize_svg_diagram(svg_text)
+            root = ET.fromstring(sanitized)
+            if not root.attrib.get("viewBox"):
+                raise InfographicError(
+                    f"El SVG '{entry.name}' debe declarar un atributo viewBox válido.",
+                    code="invalid_mascot_svg",
+                )
+            staged_files[target_name] = (sanitized + "\n").encode("utf-8")
+
+        poses_found.add(pose_key)
+        formats_used.add(ext)
+
+    if not staged_files:
+        raise InfographicError(
+            f"No se encontraron archivos de mascota (.webp, .png, .svg) en '{source_dir}'.",
+            code="empty_source_dir",
+        )
+
+    missing_base = [p for p in REQUIRED_BASE_MASCOT_POSES if p not in poses_found]
+    if missing_base:
+        raise InfographicError(
+            f"Faltan poses base obligatorias para '{clean_slug}': {', '.join(missing_base)} "
+            "(en formato .webp, .png o .svg).",
+            code="missing_base_poses",
+        )
+
+    # Atomic writes (preserving existing .svg fallbacks in target_dir when --force is used)
+    files_written: list[str] = []
+    for target_name, content_bytes in sorted(staged_files.items()):
+        rel_path = f"infografias/assets/mascots/{clean_slug}/{target_name}"
+        _atomic_write_bytes(repo_root / rel_path, content_bytes)
+        files_written.append(rel_path)
+
+    # Optional CREDITS.md upsert
+    credits_updated = False
+    credits_path_rel: str | None = None
+    has_explicit_credits = any(
+        x.strip() for x in (credits_author, credits_license, credits_source, credits_notes)
+    )
+    src_credits_file = source_dir / "CREDITS.md"
+    raw_src_credits = ""
+    if not has_explicit_credits and src_credits_file.is_file() and not src_credits_file.is_symlink():
+        try:
+            raw_src_credits = src_credits_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            raw_src_credits = ""
+
+    if has_explicit_credits or raw_src_credits:
+        credits_path_rel = _upsert_mascot_credits(
+            repo_root,
+            slug=clean_slug,
+            formats=sorted(formats_used),
+            author=credits_author,
+            license_name=credits_license,
+            source=credits_source,
+            notes=credits_notes,
+            raw_credits_md=raw_src_credits,
+        )
+        credits_updated = True
+
+    installed_poses = sorted(poses_found)
+    extra_scenes = [p for p in installed_poses if p not in REQUIRED_BASE_MASCOT_POSES]
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "action": "install-mascot",
+        "mode": "source_dir",
+        "slug": clean_slug,
+        "target_dir": f"infografias/assets/mascots/{clean_slug}",
+        "overwritten": overwritten,
+        "installed_poses": installed_poses,
+        "base_poses": list(REQUIRED_BASE_MASCOT_POSES),
+        "extra_scenes": extra_scenes,
+        "formats": sorted(formats_used),
+        "files_written": files_written,
+        "credits_updated": credits_updated,
+        "credits_path": credits_path_rel,
     }
 
 
@@ -802,11 +1133,18 @@ def cmd_render_concept(
     rel_out = f"infografias/conceptos/{cid}.html"
     _atomic_write_text(repo_root / rel_out, html_out)
 
+    was_outdated = bool(card_entry.get("outdated", False))
+    src_count, syl_hash = compute_concept_syllabus_fingerprint(c_meta)
+
     card_entry["status"] = "compiled"
     card_entry["compiled_at"] = today.isoformat()
     card_entry["html_path"] = rel_out
     card_entry["mascot_pose"] = resolved_pose
     card_entry["layout_mode"] = layout_mode
+    card_entry["sources_count"] = src_count
+    card_entry["syllabus_hash"] = syl_hash or None
+    card_entry["outdated"] = False
+    card_entry["outdated_reason_es"] = ""
     if not card_entry.get("unlocked_at"):
         card_entry["unlocked_at"] = today.isoformat()
     rewards["updated_at"] = today.isoformat()
@@ -825,6 +1163,9 @@ def cmd_render_concept(
         "layout_mode": layout_mode,
         "mascot_pose": resolved_pose,
         "mascot_href": mascot_href,
+        "was_outdated": was_outdated,
+        "sources_count": src_count,
+        "syllabus_hash": syl_hash or None,
         "output_path": rel_out,
         "index_path": index_path,
     }
@@ -1436,18 +1777,35 @@ def cmd_render_index(repo_root: Path, *, today: date) -> dict[str, Any]:
             thumb_href, _ = resolve_mascot_rel_path(
                 repo_root, track["technology_slug"], c_info.get("mascot_pose") or "professor", prefix=""
             )
+            is_outdated = bool(c_info.get("outdated", False))
+            card_cls = (
+                "album-card album-card--compiled album-card--outdated"
+                if is_outdated
+                else "album-card album-card--compiled"
+            )
+            outdated_badge = (
+                ' <span class="badge badge--yellow">Desactualizada · Recompilar</span>'
+                if is_outdated
+                else ""
+            )
+            footer_left = (
+                "<span>Recompila en <code>/labyrinth</code> (nuevas fuentes)</span>"
+                if is_outdated
+                else f'<span>Modo: {_esc(c_info.get("layout_mode") or "bento")}</span>'
+            )
             return (
-                '<article class="album-card album-card--compiled">'
+                f'<article class="{card_cls}">'
                 '<div class="album-card__top">'
                 "<div>"
                 f'<span class="badge badge--green">Mastery {int(c_info.get("mastery_score", 100))}%</span>'
+                f"{outdated_badge}"
                 f'<h3 class="album-card__title">{_esc(title_es)}</h3>'
                 f'<span class="album-card__id">{_esc(cid)} · {_esc(lvl_es)}</span>'
                 "</div>"
                 f'<img class="album-card__thumb" src="{_esc(thumb_href)}" alt="{_esc(title_es)}">'
                 "</div>"
                 '<div class="album-card__footer">'
-                f'<span>Modo: {_esc(c_info.get("layout_mode") or "bento")}</span>'
+                f"{footer_left}"
                 f'<a class="btn-link" href="conceptos/{_esc(cid)}.html">Abrir carta</a>'
                 "</div>"
                 "</article>"
@@ -1664,7 +2022,13 @@ def cmd_render_index(repo_root: Path, *, today: date) -> dict[str, Any]:
             "</div>",
             '<section id="cartas">',
             '  <div class="section-header"><h2>Nivel 1 · Cartas Coleccionables</h2>'
-            f'<span class="section-header__meta">{summary["cards_compiled"]} compiladas · {summary["cards_pending_compile"]} listas · {summary["cards_draft_locked"]} borrador</span></div>',
+            f'<span class="section-header__meta">{summary["cards_compiled"]} compiladas · {summary["cards_pending_compile"]} listas · {summary["cards_draft_locked"]} borrador'
+            + (
+                f' · {summary["cards_outdated"]} desactualizada(s)'
+                if summary.get("cards_outdated", 0) > 0
+                else ""
+            )
+            + "</span></div>",
             f'  <div class="album-grid">{"".join(card_tiles) or "<p class=\'card-text\'>Ejecuta /ingest-books y domina tu primer concepto para empezar tu colección.</p>"}</div>',
             "</section>",
             '<section id="jefes">',
@@ -1760,11 +2124,28 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mascot = sub.add_parser(
         "install-mascot",
         parents=[common],
-        help="Valida, sanitiza e instala atómicamente un pack SVG de mascota para una tecnología.",
+        help="Valida e instala atómicamente un pack de mascota (JSON SVG con --input o carpeta local .webp/.png/.svg con --source-dir).",
     )
     p_mascot.add_argument("--slug", required=True, help="Slug de tecnología en kebab-case (prohibido 'generic').")
-    p_mascot.add_argument("--input", required=True, help="JSON con poses SVG (o '-' para stdin).")
-    p_mascot.add_argument("--force", action="store_true", help="Permite sobrescribir un pack existente.")
+    mascot_src_group = p_mascot.add_mutually_exclusive_group(required=True)
+    mascot_src_group.add_argument("--input", default=None, help="JSON con poses SVG (o '-' para stdin).")
+    mascot_src_group.add_argument(
+        "--source-dir",
+        type=Path,
+        default=None,
+        help="Carpeta local con imágenes .webp/.png/.svg (validación de magic bytes en stdlib).",
+    )
+    p_mascot.add_argument(
+        "--max-bytes",
+        type=int,
+        default=DEFAULT_MAX_MASCOT_BYTES,
+        help=f"Límite máximo por archivo en bytes para --source-dir (por defecto {DEFAULT_MAX_MASCOT_BYTES}).",
+    )
+    p_mascot.add_argument("--credits-author", default="", help="Autor/creador opcional para registrar en CREDITS.md.")
+    p_mascot.add_argument("--credits-license", default="", help="Licencia opcional para registrar en CREDITS.md.")
+    p_mascot.add_argument("--credits-source", default="", help="URL u origen opcional para registrar en CREDITS.md.")
+    p_mascot.add_argument("--credits-notes", default="", help="Notas opcionales para registrar en CREDITS.md.")
+    p_mascot.add_argument("--force", action="store_true", help="Permite actualizar/sobrescribir un pack existente.")
     p_mascot.add_argument("--json", action="store_true", dest="as_json")
 
     return parser
@@ -1809,13 +2190,26 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "index":
             result = cmd_render_index(repo_root, today=today)
         elif args.command == "install-mascot":
-            spec = _load_json_spec(args.input)
-            result = cmd_install_mascot(
-                repo_root,
-                slug=args.slug,
-                spec=spec,
-                force=bool(args.force),
-            )
+            if args.source_dir is not None:
+                result = cmd_install_mascot_from_dir(
+                    repo_root,
+                    slug=args.slug,
+                    source_dir=args.source_dir.resolve(),
+                    force=bool(args.force),
+                    max_bytes=int(args.max_bytes),
+                    credits_author=str(args.credits_author or ""),
+                    credits_license=str(args.credits_license or ""),
+                    credits_source=str(args.credits_source or ""),
+                    credits_notes=str(args.credits_notes or ""),
+                )
+            else:
+                spec = _load_json_spec(args.input)
+                result = cmd_install_mascot(
+                    repo_root,
+                    slug=args.slug,
+                    spec=spec,
+                    force=bool(args.force),
+                )
         else:  # pragma: no cover
             raise InfographicError(f"Subcomando no soportado: {args.command}", code="unknown_command")
     except InfographicError as exc:
@@ -1836,7 +2230,7 @@ def main(argv: list[str] | None = None) -> int:
     elif result.get("action") == "install-mascot":
         sys.stdout.write(
             f"[OK] Mascota '{result['slug']}' instalada en {result['target_dir']} "
-            f"({len(result['installed_poses'])} SVGs: {', '.join(result['installed_poses'])}).\n"
+            f"({len(result['files_written'])} archivo(s), poses: {', '.join(result['installed_poses'])}).\n"
         )
     else:
         sys.stdout.write(

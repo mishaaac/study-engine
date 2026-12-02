@@ -625,6 +625,15 @@ span code {
   border-color: var(--ctp-peach);
 }
 
+.album-card--outdated {
+  border-color: rgba(249, 226, 175, 0.58);
+  background: linear-gradient(180deg, rgba(249, 226, 175, 0.08), var(--ctp-surface0) 40%);
+}
+
+.album-card--outdated:hover {
+  border-color: var(--ctp-yellow);
+}
+
 .album-card--unlocked {
   border-color: rgba(166, 227, 161, 0.48);
 }
