@@ -15,7 +15,8 @@ Orchestrate practice creation with strict pedagogical calibration, an independen
 ## Non-Negotiable Rules
 - **Spanish for the student:** All conversation, modality options, `README.md`, and audit summaries must be in **Spanish** (professor tone).
 - **Mandatory written quiz gate:** Never create a practice unless `concepts[active_concept].written_quiz_passed == true` in `state/progreso.json`.
-- **Zero concept leakage:** Exercises (`README.md`, starter code, and tests) may ONLY rely on `active_concept + unlocked_concepts`.
+- **Zero concept leakage & explicit control-flow lock:** Exercises (`README.md`, starter code, and tests) may ONLY rely on `active_concept + unlocked_concepts`. If control flow / conditionals / exception handling is NOT yet unlocked, reject any exercise whose natural solution requires `if`, `for`, `while`, `switch`, or `try/except`.
+- **README & basic-test quality (v1.1):** Require clean unchecked `- [ ]` boxes in *Criterios de aceptación* (never `[x]`), zero verbatim duplication of expected-output blocks between *Contrato técnico* and *Ejemplos*, and compact non-fragile `stdout` (`clave=valor`, 6–10 lines max) or direct variable/constant assertions in `basic` exercises without functions.
 - **Specify the *what*, never the *how* (`no_implementation_recipe: true`):** Never dictate algorithmic recipes or internal control-flow structures in `README.md`.
 - **Progressive scaffolding by level & modality:**
   - `debug`: symptom-only README + complete broken starter (zero `TODO`/`FIXME`/`BUG` comments) + reproducing tests (or invoke `/debug-kata` directly).
@@ -39,6 +40,7 @@ Orchestrate practice creation with strict pedagogical calibration, an independen
 4. Check `concepts[active_concept].written_quiz_passed`:
    - If `false`, stop immediately and explain in Spanish that the mandatory written quiz in `/next-lesson` must be passed before generating a coding practice.
 5. Note `active_concept`, `current_level`, `unlocked_concepts`, `concepts[active_concept]`, the concept's `recommended_practice_types` from `.ai_kb/syllabus.json`, and any `active`/`improving` patterns in `state/error_patterns.json` overlapping `active_concept + unlocked_concepts`.
+6. **Delta Expansion Detection (v1.1 Bloque 3):** Check `concepts[active_concept].needs_expansion` (default `false`) and `concepts[active_concept].pending_subtopics` (falling back to `.ai_kb/syllabus.json["concepts"][active_concept].pending_subtopics`, default `[]`). When `needs_expansion == true` and `pending_subtopics` is non-empty, enable **`delta_expansion_mode: true`** so the generated practice targets **exclusively** the new mechanics, APIs, terms, and pitfalls in `pending_subtopics` instead of repeating Book 1's basic exercise.
 
 ### 2. Choose Practice Modality
 Available modalities:
@@ -79,16 +81,22 @@ Note `next_prefix`, `target_subdir`, and `existing_folders`.
      - `theory_file`: `<concepts[active_concept].theory_file>`
      - `technology`, `technology_slug`, `target_version`, `current_level`, `unlocked_concepts`
      - `error_patterns_path`: `"state/error_patterns.json"` (if present)
+     - `delta_expansion_mode`: `true` or `false` (and `pending_subtopics`: `[...]` when `needs_expansion == true`, instructing the generator to design a targeted delta exercise covering those new subtopics without repeating Book 1's introductory exercise)
      - Progressive scaffolding rule for `(current_level, modality)` and strict `no_implementation_recipe` ("specify the what, never the how")
      - `round`: `1`
    - Wait reactively for the subagent's strict JSON Practice Manifest.
    - If `exercise-generator` or `readme-validator` is not registered in the active session, explain clearly in Spanish that Antigravity CLI needs a session reload to discover `.agents/agents/exercise-generator.md` and `.agents/agents/readme-validator.md`, and stop.
 2. Parse the returned JSON and save it to `.ai_kb/tmp/practice_manifest.json` using `write_file`.
+   - Immediately run the 0-token deterministic pre-check:
+     ```bash
+     python3 scripts/check_concept_bounds.py manifest --manifest .ai_kb/tmp/practice_manifest.json --json
+     ```
+     Include any reported `readme_issues` or `concept_violations` in the prompt to `readme-validator` (they are also enforced deterministically by `scripts/scaffold_practice.py`).
 3. Invoke `readme-validator` via `invoke_subagent` (clean independent context!):
    - `TypeName`: `"readme-validator"`
    - `Role`: `"README Validator (<concept_id> - R1)"`
    - `Workspace`: `"inherit"`
-   - `Prompt`: Provide `.ai_kb/tmp/practice_manifest.json`, `concept_id`, `modality`, `current_level`, and `<theory_file>`, reminding it to verify all 4 criteria + `no_solution_spoiler`, `no_implementation_recipe`, `runnable_offline_tests`, and (`debug_symptom_only` if `modality == "debug"`).
+   - `Prompt`: Provide `.ai_kb/tmp/practice_manifest.json`, `concept_id`, `modality`, `current_level`, `<theory_file>`, and (when active) `delta_expansion_mode: true` + `pending_subtopics`, reminding it to verify all 4 criteria + `no_solution_spoiler`, `no_implementation_recipe`, `runnable_offline_tests`, and (`debug_symptom_only` if `modality == "debug"`).
    - Wait reactively for the strict JSON Validator Report.
 4. Parse the returned JSON and save it to `.ai_kb/tmp/validator_report.json` using `write_file`.
 5. Check `approved`:

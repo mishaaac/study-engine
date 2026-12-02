@@ -33,14 +33,20 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from check_books_format import CHAPTER_FILE_RE, _validate_chapter_content  # noqa: E402
 from doctor import (  # noqa: E402
-    REQUIRED_BASE_MASCOTS,
+    MASCOT_BASE_POSES,
+    MASCOT_GO_POSES,
+    MASCOT_IGNORED_METADATA_FILES,
+    MASCOT_PYTHON_POSES,
+    MASCOT_RASTER_EXTENSIONS,
     REQUIRED_GENERIC_MASCOTS,
     REQUIRED_GO_MASCOTS,
     REQUIRED_PYTHON_MASCOTS,
     VALID_SOURCE_MODES,
-    audit_mascot_svg_file,
+    audit_mascot_asset_file,
     check_gitignore,
     check_workspace_guard,
+    find_pose_asset,
+    parse_adapter_yaml,
     parse_simple_yaml,
     validate_adapter_data,
 )
@@ -198,8 +204,8 @@ def validate_adapters(repo_root: Path) -> ValidationCheck:
     errors: list[str] = []
     for af in all_yaml:
         try:
-            adata = parse_simple_yaml(af)
-        except (OSError, UnicodeDecodeError) as exc:
+            adata = parse_adapter_yaml(af)
+        except (OSError, UnicodeDecodeError, ValueError, OfficialSourcesError) as exc:
             errors.append(f"{af.name}: {exc}")
             continue
         errs = validate_adapter_data(adata, expected_slug=af.stem)
@@ -436,43 +442,58 @@ def validate_infographic_assets(repo_root: Path) -> ValidationCheck:
 
     mascots_root = inf_dir / "assets" / "mascots"
     bundled_packs: dict[str, tuple[str, ...]] = {
-        "go": REQUIRED_GO_MASCOTS,
-        "python": REQUIRED_PYTHON_MASCOTS,
-        "generic": REQUIRED_GENERIC_MASCOTS,
+        "go": MASCOT_GO_POSES,
+        "python": MASCOT_PYTHON_POSES,
+        "generic": MASCOT_BASE_POSES,
     }
-    for pack, expected_files in bundled_packs.items():
+    for pack, expected_poses in bundled_packs.items():
         pdir = mascots_root / pack
-        for fname in expected_files:
-            if not (pdir / fname).is_file():
-                errors.append(f"Falta SVG requerido: infografias/assets/mascots/{pack}/{fname}.")
+        for pose in expected_poses:
+            if find_pose_asset(pdir, pose) is None:
+                errors.append(
+                    f"Falta pose requerida en infografias/assets/mascots/{pack}/{pose}.(webp|png|svg)."
+                )
+    generic_dir = mascots_root / "generic"
+    for fname in REQUIRED_GENERIC_MASCOTS:
+        if not (generic_dir / fname).is_file():
+            errors.append(f"Falta SVG de respaldo obligatorio: infografias/assets/mascots/generic/{fname}.")
 
     # Audit EVERY mascot pack directory (bundled + any custom student-installed pack)
-    svg_count = 0
+    format_counts = {".webp": 0, ".png": 0, ".svg": 0}
     extra_packs: list[str] = []
     if mascots_root.is_dir():
         for pdir in sorted(p for p in mascots_root.iterdir() if p.is_dir()):
             pack = pdir.name
             if pack not in bundled_packs:
                 extra_packs.append(pack)
-                missing_base = [f for f in REQUIRED_BASE_MASCOTS if not (pdir / f).is_file()]
+                missing_base = [pose for pose in MASCOT_BASE_POSES if find_pose_asset(pdir, pose) is None]
                 if missing_base:
                     errors.append(
                         f"Pack extra infografias/assets/mascots/{pack}/ sin poses base: {', '.join(missing_base)}."
                     )
-            for fpath in sorted(pdir.glob("*.svg")):
-                svg_errs = audit_mascot_svg_file(fpath)
-                for err in svg_errs:
+            for fpath in sorted(p for p in pdir.iterdir() if p.is_file()):
+                if fpath.name in MASCOT_IGNORED_METADATA_FILES:
+                    continue
+                ext = fpath.suffix.lower()
+                if ext in format_counts:
+                    format_counts[ext] += 1
+                asset_errs = audit_mascot_asset_file(fpath)
+                for err in asset_errs:
                     errors.append(f"infografias/assets/mascots/{pack}/{err}")
-                svg_count += 1
 
     if errors:
         return ValidationCheck("infographic_assets", "FAIL", " | ".join(errors))
 
     extra_note = f" + extras ({', '.join(extra_packs)})" if extra_packs else ""
+    counts_parts = [f"{format_counts['.svg']} SVGs"]
+    if format_counts[".webp"]:
+        counts_parts.append(f"{format_counts['.webp']} WebPs")
+    if format_counts[".png"]:
+        counts_parts.append(f"{format_counts['.png']} PNGs")
     return ValidationCheck(
         "infographic_assets",
         "OK",
-        f"infografias/assets/theme.css y {svg_count} SVGs vectoriales seguros (go + python + generic{extra_note}) verificados.",
+        f"infografias/assets/theme.css y {', '.join(counts_parts)} verificados (go + python + generic{extra_note}).",
     )
 
 
@@ -527,6 +548,28 @@ def validate_clean_template(repo_root: Path) -> ValidationCheck:
                 issues.append(
                     f"'infografias/assets/mascots/' en plantilla limpia debe contener únicamente "
                     f"['generic', 'go', 'python'] (encontrado: {mascot_packs})."
+                )
+            for pack_name, expected_svgs in (
+                ("go", REQUIRED_GO_MASCOTS),
+                ("python", REQUIRED_PYTHON_MASCOTS),
+                ("generic", REQUIRED_GENERIC_MASCOTS),
+            ):
+                missing_svgs = [
+                    fname for fname in expected_svgs if not (mascots_root / pack_name / fname).is_file()
+                ]
+                if missing_svgs:
+                    issues.append(
+                        f"'infografias/assets/mascots/{pack_name}/' perdió SVGs de respaldo: {missing_svgs}."
+                    )
+            residual_rasters = sorted(
+                str(p.relative_to(repo_root))
+                for p in mascots_root.rglob("*")
+                if p.is_file() and p.suffix.lower() in MASCOT_RASTER_EXTENSIONS
+            )
+            if residual_rasters:
+                issues.append(
+                    f"'infografias/assets/mascots/' en plantilla limpia no debe contener rasters "
+                    f"(.webp/.png): {residual_rasters}."
                 )
 
     if issues:

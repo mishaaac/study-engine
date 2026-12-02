@@ -34,6 +34,9 @@ from update_mastery import (  # noqa: E402
     _atomic_write_text,
     _parse_iso_date,
     compute_level_progress,
+    concept_needs_expansion,
+    concept_pending_subtopics,
+    list_pending_expansions,
     load_progress,
     load_syllabus,
     ordered_syllabus_concepts,
@@ -100,6 +103,8 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
             "feynman_passed": bool(c_state.get("feynman_passed", False)),
             "max_hint_level_used": int(c_state.get("max_hint_level_used", 0) or 0),
             "mastery_score": int(c_state.get("mastery_score", 0) or 0),
+            "needs_expansion": concept_needs_expansion(c_state),
+            "pending_subtopics": concept_pending_subtopics(c_state, c_meta),
             "last_practiced": c_state.get("last_practiced"),
         }
 
@@ -115,10 +120,14 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
                 "level": str(c_meta.get("level") or "basic"),
                 "mastery_score": int(c_state.get("mastery_score", 0) or 0),
                 "feynman_passed": bool(c_state.get("feynman_passed", False)),
+                "needs_expansion": concept_needs_expansion(c_state),
+                "pending_subtopics": concept_pending_subtopics(c_state, c_meta),
                 "last_practiced": c_state.get("last_practiced"),
                 "theory_file": str(c_state.get("theory_file", "")),
             }
         )
+
+    pending_expansions = list_pending_expansions(repo_root, progress, syllabus)
 
     # SRS due reviews & anti-pattern radar (Phase 3, graceful fallback if missing)
     due_reviews = get_due_reviews(progress, syllabus, today)
@@ -190,6 +199,8 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
                         "status": str(c_state.get("status", "pending")),
                         "mastery_score": int(c_state.get("mastery_score", 0) or 0),
                         "feynman_passed": bool(c_state.get("feynman_passed", False)),
+                        "needs_expansion": concept_needs_expansion(c_state),
+                        "pending_subtopics": concept_pending_subtopics(c_state, c_meta),
                         "theory_file": str(c_state.get("theory_file", "")),
                     }
                 )
@@ -235,6 +246,10 @@ def build_snapshot(repo_root: Path, today: date) -> dict[str, Any]:
             "due_count": len(due_reviews),
             "due_reviews": due_reviews,
             "upcoming_7d_count": len(upcoming_reviews),
+        },
+        "expansions": {
+            "count": len(pending_expansions),
+            "items": pending_expansions,
         },
         "error_patterns": err_patterns_summary,
         "labyrinth": {
@@ -358,10 +373,15 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
         quiz_mark = "✓" if active["written_quiz_passed"] else "✗"
         rev_mark = "✓" if active["senior_review_passed"] else "✗"
         feyn_mark = "✓" if active.get("feynman_passed") else "✗"
+        exp_tag = (
+            f" · Δ +{len(active.get('pending_subtopics', []))}"
+            if active.get("needs_expansion")
+            else ""
+        )
         lines.extend(
             _box_wrapped(
                 "• ",
-                f"{active['id']} — {active['title']} [{active['status']} {active['mastery_score']}%]",
+                f"{active['id']} — {active['title']} [{active['status']} {active['mastery_score']}%{exp_tag}]",
                 inner,
                 indent=2,
             )
@@ -375,6 +395,7 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
         )
 
     srs_info = snapshot.get("srs", {"due_count": 0, "due_reviews": [], "upcoming_7d_count": 0})
+    exp_info = snapshot.get("expansions", {"count": 0, "items": []})
     ep_info = snapshot.get(
         "error_patterns",
         {"counts": {"active": 0, "improving": 0, "resolved": 0, "total": 0}, "active": []},
@@ -402,6 +423,18 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
             *_box_wrapped("Anti-patr. : ", radar_line, inner),
         ]
     )
+    if exp_info["count"] > 0:
+        exp_ids = ", ".join(item["concept_id"] for item in exp_info["items"][:3])
+        extra_exp = (
+            f" (+{exp_info['count'] - 3} más)" if exp_info["count"] > 3 else ""
+        )
+        lines.extend(
+            _box_wrapped(
+                "Expansión  : ",
+                f"{exp_info['count']} pendiente(s): {exp_ids}{extra_exp}",
+                inner,
+            )
+        )
     if ep_info["active"]:
         top_ep = ep_info["active"][0]
         lines.extend(
@@ -414,9 +447,12 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
 
     lab_info = snapshot.get("labyrinth", {})
     lab_s = lab_info.get("summary") or summarize_rewards(build_initial_rewards())
+    outdated_count = int(lab_s.get("cards_outdated", 0) or 0)
+    outdated_ids_list = list(lab_s.get("outdated_card_ids", []))
+    outdated_suffix = f" | {outdated_count} desact." if outdated_count > 0 else ""
     cards_line = (
         f"{lab_s['cards_compiled']}/{lab_s['cards_total_syllabus']} compiladas "
-        f"({lab_s['cards_pending_compile']} listas | {lab_s['cards_draft_locked']} borrador)"
+        f"({lab_s['cards_pending_compile']} listas | {lab_s['cards_draft_locked']} borrador{outdated_suffix})"
     )
     rooms_line = (
         f"Jefes {lab_s['boss_defeated']} ({lab_s['cheatsheets_compiled']} CS) | "
@@ -428,6 +464,20 @@ def render_dni_card(snapshot: dict[str, Any], width: int = CARD_WIDTH) -> str:
             sep,
             _box_line("EL LABERINTO (RECOMPENSAS)", inner),
             *_box_wrapped("Cartas     : ", cards_line, inner),
+            *(
+                _box_wrapped(
+                    "Recompilar : ",
+                    ", ".join(outdated_ids_list[:3])
+                    + (
+                        f" (+{outdated_count - 3} más)"
+                        if outdated_count > 3
+                        else ""
+                    ),
+                    inner,
+                )
+                if outdated_count > 0
+                else []
+            ),
             *_box_wrapped("Salas      : ", rooms_line, inner),
         ]
     )
@@ -472,6 +522,7 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
     ds = snapshot["daily_session"]
     active = snapshot["active_concept"]
     srs_info = snapshot.get("srs", {"due_count": 0, "due_reviews": [], "upcoming_7d_count": 0})
+    exp_info = snapshot.get("expansions", {"count": 0, "items": []})
     ep_info = snapshot.get(
         "error_patterns",
         {"counts": {"active": 0, "improving": 0, "resolved": 0, "total": 0}, "patterns": []},
@@ -483,6 +534,7 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
     album_status_note = "compilado" if lab_info.get("album_exists") else "genera con `/labyrinth`"
 
     last_study_yaml = f'"{streak["last_study_date"]}"' if streak["last_study_date"] else "null"
+    exp_ids_md = ", ".join(f"`{it['concept_id']}`" for it in exp_info["items"])
 
     out: list[str] = [
         "---",
@@ -494,9 +546,11 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         f"unlocked_count: {snapshot['unlocked_count']}",
         f"total_concepts: {snapshot['total_concepts']}",
         f"srs_due_count: {srs_info['due_count']}",
+        f"pending_expansions_count: {exp_info['count']}",
         f"active_error_patterns: {ep_counts['active']}",
         f"cards_unlocked: {lab_s['cards_unlocked_total']}",
         f"cards_compiled: {lab_s['cards_compiled']}",
+        f"cards_outdated: {int(lab_s.get('cards_outdated', 0) or 0)}",
         f"boss_fights_defeated: {lab_s['boss_defeated']}",
         f"secret_rooms_unlocked: {lab_s['secret_rooms_unlocked']}",
         f"last_study_date: {last_study_yaml}",
@@ -514,8 +568,19 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         f"> - **Racha actual:** {_format_days_es(streak['current_days'])} (Mejor: {_format_days_es(streak['best_days'])} | Último estudio: `{streak['last_study_date'] or 'sin registro'}`)",
         f"> - **Conceptos desbloqueados:** {snapshot['unlocked_count']} / {snapshot['total_concepts']}",
         f"> - **Repasos SRS vencidos hoy:** {srs_info['due_count']} (próximos 7 días: {srs_info['upcoming_7d_count']})",
+        *(
+            [f"> - **Expansiones delta pendientes:** {exp_info['count']} ({exp_ids_md})"]
+            if exp_info["count"] > 0
+            else []
+        ),
         f"> - **Radar de anti-patrones:** {ep_counts['active']} activos | {ep_counts['improving']} mejorando | {ep_counts['resolved']} resueltos",
-        f"> - **El Laberinto:** {lab_s['cards_compiled']}/{lab_s['cards_total_syllabus']} cartas ({lab_s['cards_draft_locked']} borrador) | Jefes: {lab_s['boss_defeated']} ({lab_s['cheatsheets_compiled']} CS) | Secretas: {lab_s['secret_rooms_unlocked']}/{lab_s['secret_rooms_total']} | Dossiers: {lab_s['dossiers_compiled']}",
+        f"> - **El Laberinto:** {lab_s['cards_compiled']}/{lab_s['cards_total_syllabus']} cartas ({lab_s['cards_draft_locked']} borrador"
+        + (
+            f" | {lab_s['cards_outdated']} desactualizada(s)"
+            if int(lab_s.get("cards_outdated", 0) or 0) > 0
+            else ""
+        )
+        + f") | Jefes: {lab_s['boss_defeated']} ({lab_s['cheatsheets_compiled']} CS) | Secretas: {lab_s['secret_rooms_unlocked']}/{lab_s['secret_rooms_total']} | Dossiers: {lab_s['dossiers_compiled']}",
         f"> - **Siguiente ascenso:** {snapshot['next_level_gate_es']}",
         "> - **Mapa visual:** [[00-Mapa-Ruta.canvas|Abrir Mapa de Ruta en Obsidian]]",
         f"> - **Álbum del Laberinto:** [Abrir infografias/index.html](../infografias/index.html) ({album_status_note})",
@@ -593,6 +658,18 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
             )
         out.append("")
 
+    if exp_info["count"] > 0:
+        out.extend(["## Expansiones delta pendientes (multi-libro)", ""])
+        out.append("| Concepto | Mastery | Subtemas pendientes |")
+        out.append("| :--- | :---: | :--- |")
+        for item in exp_info["items"]:
+            link = _obsidian_note_link(
+                item.get("theory_file", ""), f"`{item['concept_id']}` — {item['title']}"
+            )
+            sub_txt = "; ".join(item.get("pending_subtopics", [])) or "—"
+            out.append(f"| {link} | {item['mastery_score']}% | {sub_txt} |")
+        out.append("")
+
     out.extend(["## Radar de anti-patrones", ""])
     if not ep_info["patterns"]:
         out.append("_Sin anti-patrones registrados todavía en `state/error_patterns.json`._")
@@ -633,8 +710,13 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
         for item in snapshot["unlocked_concepts"]:
             link = _obsidian_note_link(item["theory_file"], f"`{item['id']}` — {item['title']}")
             feyn_icon = "✓" if item.get("feynman_passed") else "—"
+            delta_tag = (
+                f" · Δ +{len(item.get('pending_subtopics', []))}"
+                if item.get("needs_expansion")
+                else ""
+            )
             out.append(
-                f"| {link} | `{item['level']}` | {item['mastery_score']}% | "
+                f"| {link} | `{item['level']}` | {item['mastery_score']}%{delta_tag} | "
                 f"{feyn_icon} | `{item['last_practiced'] or '—'}` |"
             )
         out.append("")
@@ -644,7 +726,12 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
             "## El Laberinto (Recompensas e Infografías)",
             "",
             f"- **Álbum coleccionable:** [Abrir Álbum del Laberinto (`infografias/index.html`)](../infografias/index.html) ({album_status_note})",
-            f"- **Nivel 1 · Cartas:** {lab_s['cards_compiled']} compiladas · {lab_s['cards_pending_compile']} listas para compilar · {lab_s['cards_draft_locked']} borrador bloqueado (`< 90%`)",
+            f"- **Nivel 1 · Cartas:** {lab_s['cards_compiled']} compiladas · {lab_s['cards_pending_compile']} listas para compilar · {lab_s['cards_draft_locked']} borrador bloqueado (`< 90%`)"
+            + (
+                f" · {lab_s['cards_outdated']} desactualizada(s) (recompilar en `/labyrinth`)"
+                if int(lab_s.get("cards_outdated", 0) or 0) > 0
+                else ""
+            ),
             f"- **Nivel 2 · Jefes de módulo:** {lab_s['boss_defeated']}/{lab_s['boss_total_modules']} derrotados · {lab_s['cheatsheets_compiled']} Cheat Sheets imprimibles",
             f"- **Nivel 3 · Salas Secretas:** {lab_s['secret_rooms_unlocked']}/{lab_s['secret_rooms_total']} abiertas · {lab_s['deep_dives_compiled']} Deep Dives · {lab_s['side_quests_completed']} Side Quests",
             f"- **Nivel 4 · Dossiers y Entrevistas:** {lab_s['dossiers_compiled']}/{lab_s['dossiers_unlocked']} Dossiers · {lab_s['interviews_passed']}/{lab_s['interviews_available']} Entrevistas aprobadas",
@@ -654,7 +741,10 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
     compiled_links: list[str] = []
     for cid, c in sorted(lab_rewards.get("cards", {}).items()):
         if c.get("status") == "compiled" and c.get("html_path"):
-            compiled_links.append(f"- Carta `{cid}`: [{c.get('title_es') or cid}](../{c['html_path']})")
+            outdated_mark = " — ⚠️ desactualizada (recompilar en `/labyrinth`)" if c.get("outdated") else ""
+            compiled_links.append(
+                f"- Carta `{cid}`: [{c.get('title_es') or cid}](../{c['html_path']}){outdated_mark}"
+            )
     for mid, b in sorted(lab_rewards.get("boss_fights", {}).items()):
         if b.get("status") == "cheat_sheet_compiled" and b.get("cheat_sheet_path"):
             compiled_links.append(f"- Cheat Sheet `{mid}`: [{b.get('title_es') or mid}](../{b['cheat_sheet_path']})")
@@ -690,7 +780,12 @@ def render_dashboard_markdown(snapshot: dict[str, Any]) -> str:
             for c in mod["concepts"]:
                 if c["status"] == "mastered":
                     feyn_suffix = " · Feynman ✓" if c.get("feynman_passed") else ""
-                    badge = f"[x] **Dominado ({c['mastery_score']}%{feyn_suffix})**"
+                    delta_suffix = (
+                        f" · Δ +{len(c.get('pending_subtopics', []))}"
+                        if c.get("needs_expansion")
+                        else ""
+                    )
+                    badge = f"[x] **Dominado ({c['mastery_score']}%{feyn_suffix}{delta_suffix})**"
                 elif c["status"] == "in_progress":
                     badge = "[ ] _En progreso_"
                 else:

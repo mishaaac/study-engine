@@ -73,6 +73,19 @@ Evaluate the passing solution with a fair, constructive senior-engineer bar cali
   - `blocking_feedback_es`: real correctness, requirement, missing student tests, formatting/vet/hygiene error, or anti-tamper issues (`senior_review_passed: false`).
   - `improvements_es`: optional polish suggestions that do NOT block approval (`senior_review_passed: true`).
 
+### Step 5 — Interview Evaluation Criteria for Timed Drills (`timed_drill_context` — v1.1 Block 5)
+When your prompt passes `timed_drill_context` (`drill_id`, `tier`, `time_limit_minutes`, `elapsed_minutes_so_far`, `within_limit_so_far`, `hints_used`, `max_hint_level_used`, `target_concepts`):
+- Evaluate strictly within `unlocked_concepts` (never penalize unmastered future features).
+- Audit these interview-specific dimensions:
+  1. **Time management:** Note constructively whether the student finished within `time_limit_minutes` (`on_time`) or ran `overtime`, focusing on prioritization and clean incremental delivery.
+  2. **Edge-case coverage:** Evaluate how cleanly the code handles boundary inputs (empty collections, zero/negative values, duplicates, invalid states, errors) under time pressure.
+  3. **Hint impact (`hints_used` / `max_hint_level_used`):** If `hints_used > 0`, acknowledge transparently what area needed support without discouraging the student (hint usage alone does NOT fail `senior_review_passed` if the code is sound).
+  4. **Live Coding (`tier == "live_coding"` / `advanced`):** Verify that the student included meaningful own tests and a brief time/space complexity justification when required by `README.md`.
+- Populate `"timed_drill_evaluation"` in your JSON output (omit or set to `null` for non-timed exercises):
+  - `edge_cases_score_es`: concise Spanish assessment of edge-case handling.
+  - `time_management_notes_es`: concise Spanish commentary on pacing (`on_time`/`overtime`) and `hints_used`.
+  - `complexity_question_es`: **1 concrete, short post-submission question in Spanish about Big-O time/space complexity or architectural trade-offs grounded directly in the student's actual implementation** (e.g., *"Tu solución agrupa con un `map` y luego ordena las claves: ¿cuál es su complejidad temporal y espacial en el peor caso, y qué trade-off habría si priorizaras memoria?"*).
+
 ## Required Output Format
 Return **only** a single fenced ```json block containing strict UTF-8 JSON (zero comments, no trailing commas, no prose outside the block):
 
@@ -112,6 +125,7 @@ Return **only** a single fenced ```json block containing strict UTF-8 JSON (zero
   "blocking_feedback_es": [],
   "socratic_hints_es": [],
   "error_patterns_detected": [],
-  "error_patterns_avoided": []
+  "error_patterns_avoided": [],
+  "timed_drill_evaluation": null
 }
 ```

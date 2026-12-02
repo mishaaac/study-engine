@@ -9,3 +9,76 @@ lint_cmd: "go vet ./..."
 optional_lint_cmd: "golangci-lint run"
 context7_library: "golang/go"
 official_docs_url: "https://go.dev/doc/"
+
+# Optional v1.1 deterministic concept boundary guards (0 tokens, backward-compatible).
+concept_guards:
+  - id: "control_flow_if"
+    category: "control_flow"
+    description_es: "Condicionales (if/else/switch)"
+    unlock_any_keywords: ["control-de-flujo", "control-flujo", "control-flow", "condicional", "if-else", "switch", "flow"]
+    exclude_in_test_files: true
+    patterns:
+      - '\bif\b\s+.+\{'
+      - '\belse\b\s*(?:\{|\bif\b)'
+      - '\bswitch\b'
+  - id: "control_flow_loops"
+    category: "control_flow"
+    description_es: "Bucles (for / range)"
+    unlock_any_keywords: ["control-de-flujo", "control-flujo", "control-flow", "bucle", "loop", "iteracion", "for-loop"]
+    exclude_in_test_files: true
+    patterns:
+      - '\bfor\b\s*(?:\{|.+\{)'
+  - id: "functions"
+    category: "functions"
+    description_es: "Definición de funciones personalizadas (func)"
+    unlock_any_keywords: ["funcion", "function", "metodo", "method"]
+    exclude_in_test_files: true
+    patterns:
+      - '\bfunc\b\s+(?!main\b|Test[A-Z0-9_]*\b|Benchmark[A-Z0-9_]*\b|Example[A-Z0-9_]*\b)[A-Za-z_][A-Za-z0-9_]*\s*\('
+  - id: "slices"
+    category: "collections"
+    description_es: "Slices ([]T, make([]...), append)"
+    unlock_any_keywords: ["slice", "coleccion", "collection", "compuesto", "composite"]
+    exclude_in_test_files: false
+    patterns:
+      - '\[\]\s*[A-Za-z_][A-Za-z0-9_.*]*'
+      - '\bappend\b\s*\('
+      - '\bmake\b\s*\(\s*\[\]'
+  - id: "maps"
+    category: "collections"
+    description_es: "Maps (map[K]V)"
+    unlock_any_keywords: ["map", "diccionario", "coleccion", "collection", "compuesto", "composite"]
+    exclude_in_test_files: false
+    patterns:
+      - '\bmap\b\s*\['
+  - id: "structs"
+    category: "types"
+    description_es: "Structs (type ... struct)"
+    unlock_any_keywords: ["struct", "estructura", "metodo", "method", "compuesto", "composite"]
+    exclude_in_test_files: false
+    patterns:
+      - '\bstruct\b\s*\{'
+  - id: "interfaces"
+    category: "types"
+    description_es: "Interfaces (type ... interface)"
+    unlock_any_keywords: ["interface", "interfaz"]
+    exclude_in_test_files: false
+    patterns:
+      - '\binterface\b\s*\{'
+  - id: "concurrency"
+    category: "concurrency"
+    description_es: "Goroutines y channels (go ..., chan, select)"
+    unlock_any_keywords: ["goroutine", "canal", "channel", "concurren"]
+    exclude_in_test_files: false
+    patterns:
+      - '\bchan\b'
+      - '<-'
+      - '\bgo\b\s+[A-Za-z_]'
+      - '\bselect\b\s*\{'
+  - id: "generics"
+    category: "generics"
+    description_es: "Genéricos ([T any|comparable])"
+    unlock_any_keywords: ["generic", "generico"]
+    exclude_in_test_files: false
+    patterns:
+      - '\[\s*[A-Z][A-Za-z0-9_]*\s+(?:\bany\b|\bcomparable\b)'

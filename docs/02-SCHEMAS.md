@@ -84,6 +84,7 @@ Cerebro estructurado de la IA (Fase 1 y fusión incremental en Fase 3). Un conce
       "title": "Slices: longitud, capacidad y uso diario",
       "module_id": "mod-01-fundamentos",
       "level": "basic",
+      "pedagogical_band": 4,
       "order": 3,
       "prerequisites": ["variables-y-tipos", "arrays-basico"],
       "kb_file": ".ai_kb/conceptos/slices-basico.md",
@@ -102,7 +103,8 @@ Cerebro estructurado de la IA (Fase 1 y fusión incremental en Fase 3). Un conce
           "target_version": "1.24",
           "note": "Mencionar el paquete estándar 'slices' introducido en Go 1.21 para comparaciones y búsqueda."
         }
-      ]
+      ],
+      "pending_subtopics": []
     }
   }
 }
@@ -111,12 +113,23 @@ Cerebro estructurado de la IA (Fase 1 y fusión incremental en Fase 3). Un conce
 
 Valores válidos de `level`: `"basic"`, `"intermediate"`, `"advanced"`.
 Valores válidos de `recommended_practice_types`: `"isolated"`, `"combined"`, `"algorithm"`, `"debug"`, `"local_project"`, `"github_project"`.
+Valores válidos de `pedagogical_band` (**opcional v1.1, retrocompatible**): entero del `1` al `6`:
+1. `1`: Entorno y sintaxis mínima
+2. `2`: Variables, tipos, booleanos y operadores
+3. `3`: Control de flujo (`if`, `for`, `while`, `switch`)
+4. `4`: Colecciones (listas, diccionarios, slices, maps, structs)
+5. `5`: Funciones y módulos
+6. `6`: Errores/excepciones, archivos, HTTP/APIs y concurrencia
+
+> **Retrocompatibilidad (v1.1 Bloque 2):** `pedagogical_band` en `.ai_kb/syllabus.json` y los campos `teaser` (`boolean`, por defecto `false`), `teaser_reason_es` (`string`) y `pedagogical_band` (`1..6`) en borradores de `chapter-extractor` son **opcionales**. Si un `syllabus.json` v1.0 o un borrador legacy los omite, `scripts/merge_syllabus.py` infiere determinísticamente la banda pedagógica por fallback (`infer_pedagogical_band`) y aplica el ordenamiento topológico global sin romper tracks existentes. Los conceptos marcados con `teaser: true` nunca ingresan a `.ai_kb/syllabus.json`, pero pueden incorporarse formalmente (`teaser: false`) cuando aparecen enseñados en un capítulo o libro posterior.
+
+> **Retrocompatibilidad y Expansión Delta Multi-Libro (v1.1 Bloque 3):** El campo `pending_subtopics` (`list[str]`, opcional, valor por defecto `[]`) en `.ai_kb/syllabus.json` y los campos opcionales de borrador `expansion_type` (`"minor_nuance"` | `"practical_expansion"`) y `expansion_subtopics` (`list[str]`) permiten diferenciar entre un matiz menor (que solo enriquece `sources` y notas sin afectar el dominio) y una expansión práctica real de un libro adicional. `scripts/merge_syllabus.py` deduplica y persiste `pending_subtopics` únicamente en `.ai_kb/syllabus.json` (sin mutar jamás `state/progreso.json`). Si un `syllabus.json` v1.0 omite `pending_subtopics`, todos los scripts lo leen de forma segura como `[]`.
 
 ---
 
 ## 4. `state/progreso.json` (Estado del alumno y lista blanca)
 
-Fuente única de verdad para el tutor, el generador, el validador, `update_mastery.py`, `srs.py` y `render_card.py` (DNI).
+Fuente única de verdad para el tutor, el generador, el validador, `update_mastery.py`, `srs.py`, `render_card.py` (DNI) y `daily_briefing.py` (`/start-day`).
 
 ```json
 {
@@ -180,13 +193,55 @@ Fuente única de verdad para el tutor, el generador, el validador, `update_maste
 * Si `max_hint_level_used == 0` o `1`: `mastery_score = 100`.
 * Si `max_hint_level_used == 2`: `mastery_score = 85`.
 * Si `max_hint_level_used == 3`: `mastery_score = 70` y `srs.interval_days = 1` (repaso forzado pronto).
-* **Recuperación independiente vía SRS (Fase 5):** si un concepto en estado `mastered` con `mastery_score < 90` aprueba un repaso SRS independiente (`scripts/srs.py review --quality 4|5`, sin pista nivel 2/3 ni `--force-interval-1`, o un repaso práctico sin pistas en `update_mastery.py record-review`), su `mastery_score` se recupera a **`95`** (`quality == 4`) o **`100`** (`quality == 5`) y se preserva en recálculos posteriores mientras `srs.repetitions >= 1` (sin añadir campos extra al esquema congelado de `state/progreso.json`).
+* **Recuperación independiente vía SRS (Fase 5):** si un concepto en estado `mastered` con `mastery_score < 90` aprueba un repaso SRS independiente (`scripts/srs.py review --quality 4|5`, sin pista nivel 2/3 ni `--force-interval-1`, o un repaso práctico sin pistas en `update_mastery.py record-review`), su `mastery_score` se recupera a **`95`** (`quality == 4`) o **`100`** (`quality == 5`) y se preserva en recálculos posteriores mientras `srs.repetitions >= 1` (limitado al tope de `80` si el concepto tiene `needs_expansion == true`).
+* **Expansión Delta Multi-Libro y Piso Seguro del `80%` (v1.1 Bloque 3, campos opcionales retrocompatibles):** cada entrada `concepts[cid]` soporta los campos opcionales `needs_expansion` (`boolean`, defecto `false`) y `pending_subtopics` (`list[str]`, defecto `[]`).
+  * `scripts/update_mastery.py sync-expansions` (y `recalculate`) cruza `.ai_kb/syllabus.json` con `state/progreso.json`: si un concepto ya `mastered` tiene `pending_subtopics` no vacíos en el syllabus, activa `needs_expansion: true`, refleja `pending_subtopics` y ajusta suavemente `mastery_score = min(mastery_score, 80)` **sin nunca** bajar de `80` si ya estaba en `70`/`80` (jamás sube `70` a `80`), **sin nunca** sacar el concepto de `unlocked_concepts`, **sin nunca** degradar `status` fuera de `mastered` ni borrar/bloquear recompensas o cartas ya obtenidas.
+  * Si la fusión fue solo un matiz menor (`pending_subtopics` vacío), no modifica `mastery_score` ni activa `needs_expansion`.
+  * Al aprobar la práctica delta en `scripts/update_mastery.py record-review` (`tests_passed == true` y `senior_passed == true`), limpia atómicamente `pending_subtopics` tanto en `state/progreso.json` como en `.ai_kb/syllabus.json`, restaura `needs_expansion: false` y recalcula `mastery_score` permitiendo recuperar `100` (`hint_level == 0`) o `95`/`100` (`hint_level == 1`) — preservando esa puntuación recuperada en recálculos posteriores incluso si existía historial previo de `max_hint_level_used >= 2`.
+  * Si un `state/progreso.json` v1.0 omite `needs_expansion` y `pending_subtopics`, todos los scripts operan normalmente asumiendo `false` y `[]`.
 
 
 * **Ingreso a `unlocked_concepts`:** Ocurre automáticamente cuando un concepto pasa a `mastered` (siendo el único permiso para usarlo en futuros ejercicios combinados).
 * **Subida automática de nivel (`current_level`):**
 * `basic` a `intermediate`: al menos **85%** de los conceptos `basic` del `syllabus.json` en estado `mastered` + al menos **1 `local_project**` completado (y en Fase 3, prueba Feynman del bloque aprobada).
 * `intermediate` a `advanced`: al menos **85%** de los conceptos `intermediate` en estado `mastered` + al menos **1 `github_project**` completado.
+
+### Ejercicios Cronometrados Estilo Entrevista (`timed_drills` — v1.1 Bloque 5, campo opcional retrocompatible)
+
+`state/progreso.json` soporta el arreglo opcional de nivel raíz `"timed_drills"` (omitido en la plantilla limpia y en tracks v1.0; todos los scripts lo leen de forma segura como `[]` cuando no existe), gestionado determinísticamente por `scripts/timed_drill.py`. Los ejercicios se materializan exclusivamente vía `scripts/scaffold_practice.py` (`create-only`) dentro de `practica/05-timed-drills/NN-slug` (creada bajo demanda de forma simétrica a `01..04`).
+
+```json
+"timed_drills": [
+  {
+    "id": "drill-01-agrupador-metricas",
+    "path": "practica/05-timed-drills/01-agrupador-metricas",
+    "tier": "interview_drill",
+    "level": "intermediate",
+    "title_es": "Agrupador de métricas por ventana",
+    "started_at": "2026-12-01T20:00:00Z",
+    "finished_at": "2026-12-01T20:22:30Z",
+    "time_limit_minutes": 25,
+    "elapsed_minutes": 22.5,
+    "target_concepts": ["control-de-flujo-go", "slices-y-maps-go", "errores-envueltos-y-sentinel"],
+    "hints_used": 0,
+    "max_hint_level_used": 0,
+    "status": "completed",
+    "verdict": "on_time",
+    "tests_passed": true,
+    "senior_review_passed": true,
+    "complexity_question_es": "¿Cuál es la complejidad temporal y espacial en el peor caso?",
+    "notes_es": "Solución limpia e idiomática dentro del límite.",
+    "unlocked_count_snapshot": 8
+  }
+]
+```
+
+* **Valores válidos:**
+  * `tier`: `"warmup_sprint"` (`basic` avanzado: `>= 75%` `basic` dominados + pilares de control de flujo, colecciones y funciones en `unlocked_concepts`, **15 min**), `"interview_drill"` (`intermediate`, **20–30 min**, sin stubs), `"live_coding"` (`advanced`, **30–45 min**, sin stubs + complejidad).
+  * `status`: `"active"` (candado de reloj único: impide iniciar otro drill mientras exista uno activo) | `"completed"` | `"incomplete"` | `"abandoned"`.
+  * `verdict`: `null` (mientras está activo) | `"on_time"` (tests + revisión aprobados con `elapsed_seconds <= time_limit_minutes * 60`) | `"overtime"` (aprobados excediendo el límite) | `"incomplete"` (tests/revisión no aprobados o abandonado).
+* **Uso de `/hint` en un drill activo:** incrementa `hints_used` y `max_hint_level_used` en la entrada del drill vía `scripts/timed_drill.py record-hint` sin degradar `mastery_score` ni las cartas compiladas de conceptos ya dominados.
+
 
 
 
@@ -235,8 +290,19 @@ lint_cmd: "go vet ./..."
 optional_lint_cmd: "golangci-lint run"
 context7_library: "golang/go"
 official_docs_url: "[https://go.dev/doc/](https://go.dev/doc/)"
+# Opcional (v1.1, retrocompatible: omitir equivale a []):
+concept_guards:
+  - id: "slices"
+    category: "collections"
+    description_es: "Slices ([]T, make([]...), append)"
+    unlock_any_keywords: ["slice", "coleccion", "collection"]
+    exclude_in_test_files: false
+    patterns:
+      - '\[\]\s*[A-Za-z_][A-Za-z0-9_.*]*'
 
 ```
+
+> **Retrocompatibilidad (`concept_guards`):** la sección `concept_guards` es **opcional**. Si un adaptador previo o personalizado no la define, `scripts/doctor.py`, `scripts/validate_repo.py`, `scripts/check_concept_bounds.py` y `scripts/scaffold_practice.py` funcionan sin errores tratando la lista como `[]`.
 
 ---
 
@@ -281,7 +347,11 @@ Evaluado y persistido exclusivamente por `scripts/rewards.py` y actualizado en c
       "compiled_at": "2026-11-23",
       "html_path": "infografias/conceptos/slices-y-maps-go.html",
       "mascot_pose": "pointer",
-      "layout_mode": "bento"
+      "layout_mode": "bento",
+      "sources_count": 1,
+      "syllabus_hash": "9a4f1c2e7b3081d5",
+      "outdated": false,
+      "outdated_reason_es": ""
     }
   },
   "boss_fights": {
@@ -354,5 +424,10 @@ Valores válidos de estado:
 - `secret_rooms[id].status`: `"unlocked"` | `"deep_dive_compiled"` | `"completed"` (`side_quest_status`: `"available"` | `"in_progress"` | `"completed"`)
 - `level_dossiers[level].status`: `"unlocked"` | `"compiled"`
 - `interviews[level].status`: `"available"` | `"completed"` (`passed == true` cuando `best_score >= 4` de `5`)
+
+> **Retrocompatibilidad y Alerta de Cartas Desactualizadas (v1.1 Bloque 4):** en cada entrada de `cards[id]`, los campos `sources_count` (`int | null`), `syllabus_hash` (`str | null`, huella SHA-256 determinista de `sources`, `context7_errata` sin `checked_at`, y `pending_subtopics`), `outdated` (`boolean`, defecto `false`) y `outdated_reason_es` (`str`, defecto `""`) son **opcionales**.
+> - Cuando una carta se compila (`scripts/render_infographic.py concept`), registra `sources_count`, `syllabus_hash` y limpia `outdated: false`.
+> - Si `.ai_kb/syllabus.json` recibe nuevas fuentes, cambios de erratas o una expansión delta en un concepto cuya carta ya estaba `compiled`, `scripts/rewards.py sync` mantiene **siempre** `status: "compiled"` (jamás borra ni degrada la carta) y marca `outdated: true` hasta su recompilación en `/labyrinth`.
+> - **Migración segura desde `rewards.json` v1.0:** si una carta `compiled` previa carece de `sources_count` y `syllabus_hash`, `rewards.py sync` ancla la huella actual con `outdated: false` cuando el concepto no tiene expansión pendiente (evitando falsos positivos masivos), y la marca `outdated: true` si ya tiene `needs_expansion: true` o `pending_subtopics` activos.
 
 ---

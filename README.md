@@ -95,17 +95,19 @@ python3 scripts/check_books_format.py
 
 | Comando | Qué hace |
 | :--- | :--- |
+| `/start-day` | Punto de entrada recomendado al abrir sesión: ejecuta el briefing diario determinista de solo lectura (`scripts/daily_briefing.py`) con última actividad, progreso y racha, triaje SRS, prácticas abiertas/drills activos, expansiones delta, recompensas de *El Laberinto* y un único siguiente paso recomendado. |
 | `/init-engine` | Configura `track.yaml` (siempre iniciando en `basic`), enlaza `adapters/<slug>.yaml` y configura `books` u `official_only`. |
 | `/doctor` | Diagnostica entorno, guardia anti-trampa (5/5), Sandbox, Context7 MCP, runtime, adaptador y modo de fuentes. |
-| `/ingest-books` | Ingesta incremental de capítulos en `libros_raw/` (Map-Reduce + SHA-256 + multi-libro) o construye temario en modo `official_only`. |
-| `/next-lesson` | Selecciona determinísticamente el siguiente concepto, crea la nota Obsidian en `vault/01-Bloques-Teoricos/` y toma el test escrito obligatorio. |
+| `/ingest-books` | Ingesta incremental de capítulos en `libros_raw/` (dos fases + SHA-256 + ordenación topológica global multi-libro) o construye temario en modo `official_only`. |
+| `/next-lesson` | Selecciona determinísticamente el siguiente concepto (o expansión delta), crea la nota Obsidian en `vault/01-Bloques-Teoricos/` y toma el test escrito obligatorio auditado por `quiz-validator`. |
 | `/create-practice` | Orquesta el bucle Generador `<->` Validador (tope 2 rondas, cero fuga de conceptos) y materializa prácticas vía `scripts/scaffold_practice.py`. |
 | `/debug-kata` | Crea retos de lectura y depuración solo-síntoma (sin comentarios `TODO`/`FIXME`/`BUG` delatores). |
+| `/timed-drill` | Desbloqueo gradual de simulacros cronometrados estilo entrevista (*Warm-up Sprint* / *Interview Drill* / *Live Coding*) en `practica/05-timed-drills/` con reloj UTC offline. |
 | `/hint` | Entrega pistas graduadas en 3 niveles (1 conceptual, 2 dirección estructural, 3 guía fuerte sin solución) con impacto determinista en maestría y SRS. |
-| `/review-work` | Delega pruebas y linters del adaptador en Sandbox a `senior-reviewer`, actualiza maestría, SM-2 SRS, `state/error_patterns.json` y Canvas. |
+| `/review-work` | Delega pruebas y linters del adaptador en Sandbox a `senior-reviewer`, evalúa prácticas y timed drills, actualiza maestría, SM-2 SRS, `state/error_patterns.json` y Canvas. |
 | `/feynman` | Administra la prueba de comprensión Feynman (compatible con `/voice`) al cerrar módulos o desbloquear ascensos de nivel. |
 | `/publish-project` | Audita proyectos de `practica/04-proyectos-github/<slug>` en Sandbox, genera el kit de portafolio (`README.md`, `RETRO.md`, `ci.yml`) en `vault/03-Portafolio/<slug>/`, registra `record-project` y sincroniza vistas. |
-| `/labyrinth` | Explora los 4 niveles de recompensas (*El Laberinto*), compila cartas HTML Catppuccin Mocha Peach offline (`>= 90%`), lanza Boss Fights + Cheat Sheets imprimibles, desbloquea Salas Secretas (*Deep Dives*) y conduce Dossiers + Simulaciones de Entrevista Técnica. |
+| `/labyrinth` | Explora los 4 niveles de recompensas (*El Laberinto*), compila o recompila cartas HTML Catppuccin Mocha Peach offline (`>= 90%`), lanza Boss Fights + Cheat Sheets imprimibles, desbloquea Salas Secretas (*Deep Dives*), gestiona mascotas multi-formato y conduce Dossiers + Simulaciones de Entrevista Técnica. |
 | `/end-day` | Cierra la jornada, sincroniza recompensas, `vault/00-Dashboard.md` y `vault/00-Mapa-Ruta.canvas`, e imprime tu tarjeta DNI de progreso. |
 
 ---
@@ -131,7 +133,7 @@ study_engine/
 ├── track.yaml                 # Configuración del track (plantilla vacía en Git)
 ├── official_sources.yaml      # Catálogo oficial para modo "Sin Libro" (official_only)
 ├── adapters/                  # Herramientas reales de Go, Python, TypeScript y Rust
-├── .agents/                   # Skills (12), subagentes (4), hooks, MCP y plugin.json
+├── .agents/                   # Skills (14), subagentes (5), hooks, MCP y plugin.json
 ├── scripts/                   # Motores deterministas en librería estándar Python
 ├── infografias/               # Tema Catppuccin Mocha Peach + mascotas SVG y álbum offline
 ├── docs/                      # Arquitectura, esquemas congelados, roadmap y templates/RETRO.md

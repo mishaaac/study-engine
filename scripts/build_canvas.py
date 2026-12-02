@@ -117,12 +117,17 @@ def _format_concept_card(
     c_state = concept_state if isinstance(concept_state, dict) else {}
     mastery = int(c_state.get("mastery_score", 0) or 0)
     feynman_ok = bool(c_state.get("feynman_passed", False))
+    needs_exp = bool(c_state.get("needs_expansion", False))
+    pending_subs = c_state.get("pending_subtopics")
+    if not isinstance(pending_subs, list) or not pending_subs:
+        pending_subs = concept.get("pending_subtopics") if isinstance(concept.get("pending_subtopics"), list) else []
+    delta_suffix = f" · Δ +{len(pending_subs)}" if (needs_exp and pending_subs) else (" · Δ" if needs_exp else "")
     theory_file = str(c_state.get("theory_file", ""))
     srs = c_state.get("srs", {}) if isinstance(c_state.get("srs"), dict) else {}
 
     badge_map = {
-        "mastered": f"Dominado ({mastery}%)",
-        "review_due": f"Repaso SRS vencido ({mastery}%)",
+        "mastered": f"Dominado ({mastery}%{delta_suffix})",
+        "review_due": f"Repaso SRS vencido ({mastery}%{delta_suffix})",
         "in_progress": "En progreso",
         "pending": "Pendiente",
     }

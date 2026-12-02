@@ -22,6 +22,7 @@ import platform
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -33,7 +34,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from official_sources import OfficialSourcesError, load_official_sources  # noqa: E402
+from official_sources import OfficialSourcesError, load_official_sources, parse_yaml_text  # noqa: E402
 from rewards import RewardsError, load_rewards  # noqa: E402
 
 REQUIRED_ADAPTER_KEYS: tuple[str, ...] = (
@@ -90,6 +91,35 @@ REQUIRED_DIRS: tuple[str, ...] = (
     "adapters",
     "scripts",
     "infografias",
+)
+
+MASCOT_ALLOWED_EXTENSIONS: tuple[str, ...] = (".webp", ".png", ".svg")
+MASCOT_RASTER_EXTENSIONS: tuple[str, ...] = (".webp", ".png")
+MASCOT_BASE_POSES: tuple[str, ...] = (
+    "professor",
+    "pointer",
+    "warning",
+    "celebrate",
+)
+MASCOT_GO_POSES: tuple[str, ...] = (
+    "professor",
+    "pointer",
+    "warning",
+    "celebrate",
+    "concurrency",
+    "channels",
+)
+MASCOT_PYTHON_POSES: tuple[str, ...] = (
+    "professor",
+    "pointer",
+    "warning",
+    "celebrate",
+    "async",
+    "dataflow",
+)
+DEFAULT_MAX_MASCOT_BYTES: int = 1024 * 1024  # 1 MiB safe limit per mascot asset
+MASCOT_IGNORED_METADATA_FILES: frozenset[str] = frozenset(
+    {".DS_Store", "Thumbs.db", ".gitkeep", "CREDITS.md", "LICENSE", "LICENSE.txt", "README.md"}
 )
 
 REQUIRED_BASE_MASCOTS: tuple[str, ...] = (
@@ -231,6 +261,15 @@ def parse_simple_yaml(path: Path) -> dict[str, Any]:
             data[current_section][key] = parsed_val
 
     return data
+
+
+def parse_adapter_yaml(path: Path) -> dict[str, Any]:
+    """Parse an adapter YAML file supporting optional nested sections like concept_guards."""
+    text = path.read_text(encoding="utf-8")
+    parsed = parse_yaml_text(text)
+    if not isinstance(parsed, dict):
+        raise ValueError(f"El adaptador '{path.name}' debe ser un mapeo YAML en la raíz.")
+    return parsed
 
 
 def _run_cmd(
@@ -670,7 +709,16 @@ def check_track_and_runtime(repo_root: Path) -> CheckResult:
                 detail=f"track.yaml apunta al adaptador inexistente '{adapter_rel}'.",
                 hint="Corrige la clave 'adapter' en track.yaml o crea el adaptador en adapters/.",
             )
-        adapter_data = parse_simple_yaml(adapter_path)
+        try:
+            adapter_data = parse_adapter_yaml(adapter_path)
+        except (OSError, UnicodeDecodeError, ValueError, OfficialSourcesError) as exc:
+            return CheckResult(
+                id="target_runtime",
+                name=f"Runtime objetivo ({tech_name or tech_slug})",
+                status="FAIL",
+                detail=f"Error leyendo el adaptador '{adapter_rel}': {exc}",
+                hint="Corrige la sintaxis YAML del adaptador en adapters/.",
+            )
         version_cmd = str(adapter_data.get("version_cmd", "")).strip()
         if version_cmd:
             candidate_cmds.append(shlex.split(version_cmd))
@@ -770,6 +818,65 @@ def validate_adapter_data(
         if re.search(r"\bcargo\s+fmt\b", cmd_str) and "--check" not in cmd_str:
             errors.append(f"{cmd_key} debe incluir '--check' para no modificar archivos del alumno.")
 
+    # Optional v1.1 deterministic concept_guards validation (strictly backward-compatible)
+    guards = adapter_data.get("concept_guards")
+    if guards is not None:
+        if not isinstance(guards, list):
+            errors.append("La clave opcional 'concept_guards' debe ser una lista YAML.")
+        else:
+            seen_guard_ids: set[str] = set()
+            for idx, item in enumerate(guards, start=1):
+                if not isinstance(item, dict):
+                    errors.append(f"concept_guards[{idx}] debe ser un mapeo YAML.")
+                    continue
+                gid = item.get("id")
+                if not isinstance(gid, str) or not gid.strip():
+                    errors.append(f"concept_guards[{idx}] requiere 'id' no vacío.")
+                elif gid.strip() in seen_guard_ids:
+                    errors.append(f"concept_guards contiene id duplicado: {gid.strip()!r}.")
+                else:
+                    seen_guard_ids.add(gid.strip())
+
+                desc = item.get("description_es")
+                if not isinstance(desc, str) or not desc.strip():
+                    errors.append(f"concept_guards[{idx}] requiere 'description_es' no vacío.")
+
+                cat = item.get("category")
+                if cat is not None and (not isinstance(cat, str) or not cat.strip()):
+                    errors.append(f"concept_guards[{idx}].category debe ser un texto no vacío.")
+
+                excl = item.get("exclude_in_test_files")
+                if excl is not None and not isinstance(excl, bool):
+                    errors.append(f"concept_guards[{idx}].exclude_in_test_files debe ser booleano.")
+
+                keywords = item.get("unlock_any_keywords")
+                if (
+                    not isinstance(keywords, list)
+                    or not keywords
+                    or any(not isinstance(k, str) or not k.strip() for k in keywords)
+                ):
+                    errors.append(
+                        f"concept_guards[{idx}] requiere 'unlock_any_keywords' como lista no vacía de textos."
+                    )
+
+                patterns = item.get("patterns")
+                if (
+                    not isinstance(patterns, list)
+                    or not patterns
+                    or any(not isinstance(p, str) or not p.strip() for p in patterns)
+                ):
+                    errors.append(
+                        f"concept_guards[{idx}] requiere 'patterns' como lista no vacía de expresiones regulares."
+                    )
+                else:
+                    for p_idx, pat in enumerate(patterns, start=1):
+                        try:
+                            re.compile(pat)
+                        except re.error as exc:
+                            errors.append(
+                                f"concept_guards[{idx}].patterns[{p_idx}] regex inválido ({pat!r}): {exc}."
+                            )
+
     return errors
 
 
@@ -791,8 +898,8 @@ def check_adapter_toolchain(repo_root: Path) -> CheckResult:
     valid_slugs: list[str] = []
     for af in adapter_files:
         try:
-            adata = parse_simple_yaml(af)
-        except OSError as exc:
+            adata = parse_adapter_yaml(af)
+        except (OSError, UnicodeDecodeError, ValueError, OfficialSourcesError) as exc:
             broken_bundled.append(f"{af.name}: {exc}")
             continue
         errs = validate_adapter_data(adata, expected_slug=af.stem)
@@ -859,7 +966,16 @@ def check_adapter_toolchain(repo_root: Path) -> CheckResult:
             hint="Verifica la ruta de 'adapter' en track.yaml.",
         )
 
-    adapter_data = parse_simple_yaml(adapter_path)
+    try:
+        adapter_data = parse_adapter_yaml(adapter_path)
+    except (OSError, UnicodeDecodeError, ValueError, OfficialSourcesError) as exc:
+        return CheckResult(
+            id="ecosystem_adapter",
+            name=f"Adaptador de ecosistema ({adapter_rel})",
+            status="FAIL",
+            detail=f"No se pudo parsear '{adapter_rel}': {exc}",
+            hint="Corrige la sintaxis YAML del adaptador en adapters/.",
+        )
     errs = validate_adapter_data(adapter_data, expected_slug=adapter_path.stem)
     if errs:
         return CheckResult(
@@ -1025,6 +1141,70 @@ def check_source_mode(repo_root: Path) -> CheckResult:
     )
 
 
+def inspect_png_bytes(data: bytes) -> tuple[int, int] | None:
+    """Validate PNG magic bytes + IHDR chunk in pure Python stdlib and return (width, height)."""
+    if len(data) < 24:
+        return None
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    ihdr_len = struct.unpack(">I", data[8:12])[0]
+    if ihdr_len != 13 or data[12:16] != b"IHDR":
+        return None
+    width, height = struct.unpack(">II", data[16:24])
+    if width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
+def inspect_webp_bytes(data: bytes) -> tuple[int, int] | None:
+    """Validate WebP RIFF....WEBP magic bytes + VP8/VP8L/VP8X header in pure Python stdlib."""
+    if len(data) < 16:
+        return None
+    if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return None
+    riff_size = struct.unpack("<I", data[4:8])[0]
+    if riff_size < 4 or len(data) < riff_size + 8:
+        return None
+
+    chunk_fourcc = data[12:16]
+    if chunk_fourcc == b"VP8X":
+        if len(data) < 30:
+            return None
+        chunk_size = struct.unpack("<I", data[16:20])[0]
+        if chunk_size < 10:
+            return None
+        width = int.from_bytes(data[24:27], "little") + 1
+        height = int.from_bytes(data[27:30], "little") + 1
+    elif chunk_fourcc == b"VP8L":
+        if len(data) < 25 or data[20] != 0x2F:
+            return None
+        bits = int.from_bytes(data[21:25], "little")
+        width = (bits & 0x3FFF) + 1
+        height = ((bits >> 14) & 0x3FFF) + 1
+    elif chunk_fourcc == b"VP8 ":
+        if len(data) < 30:
+            return None
+        if (data[20] & 0x01) != 0 or data[23:26] != b"\x9d\x01\x2a":
+            return None
+        width = struct.unpack("<H", data[26:28])[0] & 0x3FFF
+        height = struct.unpack("<H", data[28:30])[0] & 0x3FFF
+    else:
+        return None
+
+    if width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
+def find_pose_asset(pack_dir: Path, pose_name: str) -> Path | None:
+    """Resolve a pose asset inside pack_dir with strict priority: .webp -> .png -> .svg."""
+    for ext in MASCOT_ALLOWED_EXTENSIONS:
+        candidate = pack_dir / f"{pose_name}{ext}"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def audit_mascot_svg_file(svg_path: Path) -> list[str]:
     """Validate that a mascot SVG file is well-formed XML <svg> with zero active script/event vectors."""
     errors: list[str] = []
@@ -1058,8 +1238,52 @@ def audit_mascot_svg_file(svg_path: Path) -> list[str]:
     return errors
 
 
+def audit_mascot_asset_file(
+    file_path: Path,
+    *,
+    max_bytes: int | None = DEFAULT_MAX_MASCOT_BYTES,
+) -> list[str]:
+    """Validate a mascot asset (.webp, .png, or .svg) using pure Python stdlib checks."""
+    ext = file_path.suffix.lower()
+    if ext not in MASCOT_ALLOWED_EXTENSIONS:
+        return [
+            f"{file_path.name}: extensión no permitida '{ext or '(sin extensión)'}' "
+            f"(usa .webp, .png o .svg)"
+        ]
+    try:
+        data = file_path.read_bytes()
+    except OSError as exc:
+        return [f"{file_path.name}: error de lectura ({exc})"]
+
+    if not data:
+        return [f"{file_path.name}: archivo vacío (0 bytes)"]
+    if max_bytes is not None and len(data) > max_bytes:
+        return [
+            f"{file_path.name}: excede el límite máximo permitido "
+            f"({len(data)} bytes > {max_bytes} bytes)"
+        ]
+
+    if ext == ".svg":
+        return audit_mascot_svg_file(file_path)
+    if ext == ".png":
+        if inspect_png_bytes(data) is None:
+            return [
+                f"{file_path.name}: magic bytes PNG inválidos "
+                "(se esperaba cabecera \\x89PNG + IHDR válido)"
+            ]
+        return []
+    if ext == ".webp":
+        if inspect_webp_bytes(data) is None:
+            return [
+                f"{file_path.name}: magic bytes WebP inválidos "
+                "(se esperaba cabecera RIFF....WEBP con chunk VP8/VP8L/VP8X válido)"
+            ]
+        return []
+    return []
+
+
 def check_visual_rewards_layer(repo_root: Path) -> CheckResult:
-    """Validate Phase 5 visual assets (Catppuccin theme.css + bundled/extra SVGs) and state/rewards.json."""
+    """Validate Phase 5 / v1.1 visual assets (Catppuccin theme.css + .webp/.png/.svg mascots) and state/rewards.json."""
     issues: list[str] = []
 
     rewards_path = repo_root / "state" / "rewards.json"
@@ -1078,33 +1302,42 @@ def check_visual_rewards_layer(repo_root: Path) -> CheckResult:
 
     mascots_root = repo_root / "infografias" / "assets" / "mascots"
     bundled_packs: dict[str, tuple[str, ...]] = {
-        "go": REQUIRED_GO_MASCOTS,
-        "python": REQUIRED_PYTHON_MASCOTS,
-        "generic": REQUIRED_GENERIC_MASCOTS,
+        "go": MASCOT_GO_POSES,
+        "python": MASCOT_PYTHON_POSES,
+        "generic": MASCOT_BASE_POSES,
     }
-    for pack_name, expected_files in bundled_packs.items():
+    for pack_name, expected_poses in bundled_packs.items():
         pdir = mascots_root / pack_name
-        missing = [f for f in expected_files if not (pdir / f).is_file()]
+        missing = [pose for pose in expected_poses if find_pose_asset(pdir, pose) is None]
         if missing:
-            issues.append(f"faltan SVGs en mascots/{pack_name}/: {', '.join(missing)}")
+            issues.append(f"faltan poses requeridas en mascots/{pack_name}/: {', '.join(missing)}")
+    # Ensure generic SVG fallback stays intact
+    generic_dir = mascots_root / "generic"
+    missing_generic_svg = [f for f in REQUIRED_GENERIC_MASCOTS if not (generic_dir / f).is_file()]
+    if missing_generic_svg:
+        issues.append(f"faltan SVGs de respaldo en mascots/generic/: {', '.join(missing_generic_svg)}")
 
     # Audit EVERY mascot pack directory (bundled + any custom student-installed pack)
     extra_packs: list[str] = []
-    total_svgs = 0
+    format_counts = {".webp": 0, ".png": 0, ".svg": 0}
     if mascots_root.is_dir():
         for pdir in sorted(p for p in mascots_root.iterdir() if p.is_dir()):
             pack_name = pdir.name
             if pack_name not in bundled_packs:
                 extra_packs.append(pack_name)
-                missing_base = [f for f in REQUIRED_BASE_MASCOTS if not (pdir / f).is_file()]
+                missing_base = [pose for pose in MASCOT_BASE_POSES if find_pose_asset(pdir, pose) is None]
                 if missing_base:
                     issues.append(
                         f"pack personalizado mascots/{pack_name}/ sin poses base: {', '.join(missing_base)}"
                     )
-            for svg_file in sorted(pdir.glob("*.svg")):
-                total_svgs += 1
-                svg_errs = audit_mascot_svg_file(svg_file)
-                for err in svg_errs:
+            for asset_file in sorted(p for p in pdir.iterdir() if p.is_file()):
+                if asset_file.name in MASCOT_IGNORED_METADATA_FILES:
+                    continue
+                ext = asset_file.suffix.lower()
+                if ext in format_counts:
+                    format_counts[ext] += 1
+                asset_errs = audit_mascot_asset_file(asset_file)
+                for err in asset_errs:
                     issues.append(f"mascots/{pack_name}/{err}")
 
     if issues:
@@ -1117,14 +1350,18 @@ def check_visual_rewards_layer(repo_root: Path) -> CheckResult:
         )
 
     extra_note = f" + {len(extra_packs)} pack(s) extra ({', '.join(extra_packs)})" if extra_packs else ""
+    counts_parts = [f"{format_counts['.svg']} SVGs"]
+    if format_counts[".webp"]:
+        counts_parts.append(f"{format_counts['.webp']} WebPs")
+    if format_counts[".png"]:
+        counts_parts.append(f"{format_counts['.png']} PNGs")
     return CheckResult(
         id="visual_rewards_layer",
         name="Capa visual e infografías (El Laberinto)",
         status="OK",
         detail=(
             "state/rewards.json (schema_version: 1), theme.css (Catppuccin Mocha Peach) y "
-            f"{len(REQUIRED_GO_MASCOTS)} SVGs Go + {len(REQUIRED_PYTHON_MASCOTS)} SVGs Python + "
-            f"{len(REQUIRED_GENERIC_MASCOTS)} SVGs genéricos{extra_note} ({total_svgs} SVGs auditados)."
+            f"packs go + python + generic{extra_note} ({', '.join(counts_parts)} auditados)."
         ),
     )
 

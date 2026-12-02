@@ -32,6 +32,7 @@ Close the student's daily study session with an encouraging summary in **Spanish
    - `daily_session.exercises_completed_today`
    - `active_concept` and its status (`written_quiz_passed`, `exercises_passed`, `senior_review_passed`, `feynman_passed`, `mastery_score`)
    - `streak`, `current_level`, due SRS reviews, and active anti-patterns.
+   - Run `python3 scripts/timed_drill.py recommend --json` (read-only) to check if `/timed-drill` is recommended (`recommendation.should_suggest == true` or `reason_code == "active_drill_in_progress"`). Ignore silently when locked in early `basic` (`reason_code == "locked_early_basic"`).
 
 ### 2. Compose Concise Spanish Summary & Next Step
 Draft two brief, concrete Spanish strings grounded strictly in verified session progress:
@@ -68,4 +69,5 @@ Verify `ok == true`.
 2. Add a concise, warm Spanish closing note with:
    - Clickable `file://` link to `vault/00-Dashboard.md` (and `vault/00-Mapa-Ruta.canvas` and `infografias/index.html` when generated) using the repository's actual absolute path.
    - Brief highlight if any Labyrinth cards, Boss Fights, Secret Rooms, or Level Dossiers are ready to claim via `/labyrinth`.
+   - If `timed_drill.py recommend` returned `should_suggest == true` (or `reason_code == "active_drill_in_progress"`), include `recommendation.message_es` concisely (never mention `/timed-drill` while locked in early `basic`).
    - Quick reminder of the exact `next_step_es` for tomorrow.

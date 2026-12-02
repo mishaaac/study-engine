@@ -1,6 +1,6 @@
 {
   "name": "study-engine",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Language-agnostic, deterministic study engine for Antigravity CLI with anti-cheat workspace guardrails, multi-book ingestion, SM-2 SRS, and senior sandbox code review.",
   "author": {
     "name": "Study Engine Contributors"
