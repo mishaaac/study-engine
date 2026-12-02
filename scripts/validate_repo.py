@@ -572,6 +572,25 @@ def validate_clean_template(repo_root: Path) -> ValidationCheck:
                     f"(.webp/.png): {residual_rasters}."
                 )
 
+    vscode_settings = repo_root / ".vscode" / "settings.json"
+    if vscode_settings.exists() or vscode_settings.is_symlink():
+        issues.append(
+            "La plantilla limpia no debe contener '.vscode/settings.json' "
+            "(vista local generada para repositorios de estudio)."
+        )
+
+    gitignore_path = repo_root / ".gitignore"
+    if gitignore_path.is_file():
+        gitignore_lines = {
+            line.strip()
+            for line in gitignore_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+        if ".vscode/settings.json" not in gitignore_lines:
+            issues.append(
+                ".gitignore debe ignorar '.vscode/settings.json' para proteger la plantilla limpia."
+            )
+
     if issues:
         return ValidationCheck("clean_template", "FAIL", " | ".join(issues))
 
